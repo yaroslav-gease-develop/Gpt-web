@@ -209,6 +209,63 @@ async function getStudentByToken(request, { required = true } = {}) {
   return row;
 }
 
+// Student access ends when the enrollment or the course is no longer active.
+const activeStudentCourseSql = "c.status = 'Active' AND ce.status = 'Active'";
+
+function requireStudentCourseAccess(row) {
+  if (!row?.course_active) {
+    throw createHttpError(404, "Курс или ресурс не найден.");
+  }
+  if (row.enrollment_status === "Paused") {
+    throw createHttpError(403, "Доступ к курсу приостановлен.");
+  }
+  if (row.enrollment_status !== "Active") {
+    throw createHttpError(403, "Получите доступ к курсу, чтобы открыть этот материал.");
+  }
+}
+
+function getCourseStudent(request, response) {
+  response.set("Cache-Control", "private, no-store");
+  const required = Boolean(request.get("X-Student-Id") || request.get("X-Auth-Token"));
+  return getStudentByToken(request, { required });
+}
+
+// Keep the course and enrollment stable until the student's mutation commits.
+async function lockStudentCourseEnrollment(client, course, studentId, enrollmentId = null) {
+  const enrollment = course?.course_active
+    ? await client.query(
+        `
+          SELECT status
+          FROM course_enrollments
+          WHERE course_id = $1 AND student_id = $2
+            AND ($3::integer IS NULL OR id = $3)
+          FOR NO KEY UPDATE
+        `,
+        [course.course_id, studentId, enrollmentId],
+      )
+    : null;
+  requireStudentCourseAccess({
+    course_active: course?.course_active,
+    enrollment_status: enrollment?.rows[0]?.status,
+  });
+}
+
+async function lockHomeworkAccess(client, assignmentId, studentId) {
+  const result = await client.query(
+    `
+      SELECT c.id AS course_id, c.status = 'Active' AS course_active, ha.enrollment_id
+      FROM homework_assignments ha
+      JOIN homework_templates ht ON ht.id = ha.template_id AND ht.active
+      JOIN courses c ON c.id = ht.course_id
+      WHERE ha.id = $1 AND ha.student_id = $2
+      FOR SHARE OF c, ht
+    `,
+    [assignmentId, studentId],
+  );
+  const course = result.rows[0];
+  await lockStudentCourseEnrollment(client, course, studentId, course?.enrollment_id);
+}
+
 async function getStaffByToken(request, { required = true } = {}) {
   const staffId = toInt(request.get("X-Staff-Id"), 0);
   const role = cleanText(request.get("X-Staff-Role"), 30);
@@ -1514,14 +1571,10 @@ function studentHomeworkAssignmentJoinSql(studentParam = "$2", alias = "ha") {
         FROM homework_assignments ${alias}_pick
         WHERE ${alias}_pick.template_id = ht.id
           AND ${alias}_pick.student_id = ${studentParam}
+          AND ${activeStudentCourseSql}
+          AND (${alias}_pick.enrollment_id = ce.id OR ${alias}_pick.enrollment_id IS NULL)
           AND ${alias}_pick.status <> 'Cancelled'
-        ORDER BY
-          CASE
-            WHEN ce.id IS NOT NULL AND ${alias}_pick.enrollment_id = ce.id THEN 0
-            WHEN ${alias}_pick.enrollment_id IS NULL THEN 1
-            ELSE 2
-          END,
-          ${alias}_pick.id DESC
+        ORDER BY (${alias}_pick.enrollment_id IS NOT NULL) DESC, ${alias}_pick.id DESC
         LIMIT 1
       ) ${alias} ON TRUE
   `;
@@ -1613,7 +1666,7 @@ async function refreshAllProgress(client) {
   );
 }
 
-async function ensureReviewHomeworkAssignmentsForLesson(client, lessonId, taskUrl = "") {
+async function ensureReviewHomeworkAssignmentsForLesson(client, lessonId, taskUrl = "", assignmentId = null) {
   if (!lessonId || !taskUrl) {
     return;
   }
@@ -1635,6 +1688,7 @@ async function ensureReviewHomeworkAssignmentsForLesson(client, lessonId, taskUr
       JOIN courses c ON c.id = l.course_id
       LEFT JOIN course_enrollments ce ON ce.id = ha.enrollment_id
       WHERE l.id = $1
+        AND ($3::integer IS NULL OR ha.id = $3)
         AND COALESCE(l.homework_review_url, '') <> ''
         AND COALESCE(NULLIF(l.homework_review_homework_url, ''), $2, '') <> ''
         AND ${homeworkNeedsReviewSql("ha")}
@@ -1648,8 +1702,9 @@ async function ensureReviewHomeworkAssignmentsForLesson(client, lessonId, taskUr
           ELSE homework_review_assignments.status
         END,
         updated_at = NOW()
+      WHERE $3::integer IS NULL OR homework_review_assignments.status <> 'Cancelled'
     `,
-    [lessonId, taskUrl],
+    [lessonId, taskUrl, assignmentId],
   );
 }
 
@@ -2177,10 +2232,7 @@ app.get(
 app.get(
   "/api/courses/:slug/lessons",
   asyncRoute(async (request, response) => {
-    const student = await getStudentByToken(request, { required: false });
-    if (student) {
-      await dbQuery("SELECT 1");
-    }
+    const student = await getCourseStudent(request, response);
     const payload = await getCourseLessons(request.params.slug, student?.studentId || 0);
     response.json(payload);
   }),
@@ -2196,7 +2248,8 @@ async function getCourseLessons(slug, studentId = 0) {
         c.description AS "courseDescription",
         c.total_lessons AS "totalLessons",
         COUNT(l.id) OVER (PARTITION BY c.id)::integer AS "lessonsTotal",
-        ce.id AS "enrollmentId",
+        ce.status AS "enrollmentStatus",
+        (${activeStudentCourseSql}) AS "hasAccess",
         COALESCE(ce.curator_id, c.curator_id) AS "curatorId",
         CONCAT(cu.first_name, ' ', cu.last_name) AS "curatorName",
         ce.progress_percent AS "progressPercent",
@@ -2247,7 +2300,7 @@ async function getCourseLessons(slug, studentId = 0) {
         ${correctionAttemptsJsonSql("ha")} AS "correctionAttempts"
       FROM courses c
       JOIN lessons l ON l.course_id = c.id
-      LEFT JOIN course_enrollments ce ON ce.course_id = c.id AND ce.student_id = $2 AND ce.status = 'Active'
+      LEFT JOIN course_enrollments ce ON ce.course_id = c.id AND ce.student_id = $2
       LEFT JOIN curators cu ON cu.id = COALESCE(ce.curator_id, c.curator_id)
       LEFT JOIN homework_templates ht ON ht.lesson_id = l.id AND ht.course_id = c.id AND ht.active = TRUE
       ${studentHomeworkAssignmentJoinSql("$2", "ha")}
@@ -2266,7 +2319,7 @@ async function getCourseLessons(slug, studentId = 0) {
   }
 
   const first = rows.rows[0];
-  const isOwned = Boolean(first.enrollmentId);
+  const isOwned = Boolean(first.hasAccess);
   const rawLessons = rows.rows.map((row) => ({
     lessonId: row.lessonId,
     lessonNumber: row.lessonNumber,
@@ -2316,15 +2369,15 @@ async function getCourseLessons(slug, studentId = 0) {
   }));
   const lessons = isOwned
     ? rawLessons
-    : rawLessons.map((lesson, index) => ({
+    : rawLessons.map((lesson) => ({
         ...lesson,
-        isPreviewLesson: index === 0,
-        isPreviewLocked: index > 0,
-        videoUrl: index === 0 ? lesson.videoUrl : null,
-        notesUrl: index === 0 ? lesson.notesUrl : null,
+        isPreviewLesson: lesson.lessonNumber === 1,
+        isPreviewLocked: lesson.lessonNumber !== 1,
+        videoUrl: lesson.lessonNumber === 1 ? lesson.videoUrl : null,
+        notesUrl: lesson.lessonNumber === 1 ? lesson.notesUrl : null,
         homeworkUrl: null,
-        homeworkReviewUrl: index === 0 ? lesson.homeworkReviewUrl : null,
-        homeworkReviewHomeworkUrl: index === 0 ? lesson.homeworkReviewHomeworkUrl : null,
+        homeworkReviewUrl: null,
+        homeworkReviewHomeworkUrl: null,
         homeworkTemplateId: null,
         homeworkTitle: null,
         homeworkDescription: null,
@@ -2377,8 +2430,9 @@ async function getCourseLessons(slug, studentId = 0) {
       totalLessons: first.totalLessons,
       lessonsTotal: first.lessonsTotal,
       isOwned,
-      curatorId: first.curatorId,
-      curatorName: first.curatorName,
+      enrollmentStatus: first.enrollmentStatus,
+      curatorId: isOwned ? first.curatorId : null,
+      curatorName: isOwned ? first.curatorName : "",
       progressPercent: homeworkTotal > 0 ? Math.round((lessonsCompleted * 10000) / homeworkTotal) / 100 : 0,
       homeworkTotal,
       homeworkSubmitted,
@@ -2392,7 +2446,7 @@ async function getCourseLessons(slug, studentId = 0) {
 app.get(
   "/api/homeworks",
   asyncRoute(async (request, response) => {
-    const student = await getStudentByToken(request, { required: false });
+    const student = await getCourseStudent(request, response);
     response.json(await getHomeworks("", student?.studentId || 0));
   }),
 );
@@ -2400,7 +2454,7 @@ app.get(
 app.get(
   "/api/courses/:slug/homeworks",
   asyncRoute(async (request, response) => {
-    const student = await getStudentByToken(request, { required: false });
+    const student = await getCourseStudent(request, response);
     response.json(await getHomeworks(request.params.slug, student?.studentId || 0));
   }),
 );
@@ -2454,14 +2508,14 @@ async function getHomeworks(slug = "", studentId = 0) {
         ${correctionAttemptsJsonSql("ha")} AS "correctionAttempts"
       FROM homework_templates ht
       JOIN courses c ON c.id = ht.course_id
-      LEFT JOIN lessons l ON l.id = ht.lesson_id
-      LEFT JOIN course_enrollments ce ON ce.course_id = c.id AND ce.student_id = $2 AND ce.status = 'Active'
+      LEFT JOIN lessons l ON l.id = ht.lesson_id AND l.course_id = c.id
+      LEFT JOIN course_enrollments ce ON ce.course_id = c.id AND ce.student_id = $2
       ${studentHomeworkAssignmentJoinSql("$2", "ha")}
       LEFT JOIN homework_submissions hs ON hs.assignment_id = ha.id
       ${activeCorrectionJoinSql("ha", "hc")}
       ${activeReviewHomeworkJoinSql("ha", "hra")}
       WHERE ht.active = TRUE
-        AND c.status = 'Active'
+        AND ${activeStudentCourseSql}
         AND ($1 = '' OR c.slug = $1)
       ORDER BY c.id, l.lesson_number
     `,
@@ -2503,6 +2557,7 @@ app.post(
 
     try {
       await client.query("BEGIN");
+      await lockHomeworkAccess(client, assignmentId, student.studentId);
       const assignment = await client.query(
         `
           SELECT ha.id, ha.student_id, ha.enrollment_id, ha.status, hs.status AS submission_status, hs.file_url AS submission_url
@@ -2510,6 +2565,7 @@ app.post(
           LEFT JOIN homework_submissions hs ON hs.assignment_id = ha.id
           WHERE ha.id = $1
             AND ha.student_id = $2
+            AND ha.status <> 'Cancelled'
           FOR UPDATE OF ha
         `,
         [assignmentId, student.studentId],
@@ -2591,6 +2647,7 @@ app.post(
 
     try {
       await client.query("BEGIN");
+      await lockHomeworkAccess(client, assignmentId, student.studentId);
       const correction = await client.query(
         `
           SELECT
@@ -2603,6 +2660,7 @@ app.post(
             hc.status,
             hc.score
           FROM homework_corrections hc
+          JOIN homework_assignments ha ON ha.id = hc.assignment_id AND ha.status <> 'Cancelled'
           WHERE hc.assignment_id = $1
             AND hc.student_id = $2
             AND hc.status <> 'Cancelled'
@@ -2611,7 +2669,7 @@ app.post(
             hc.attempt_number DESC,
             hc.id DESC
           LIMIT 1
-          FOR UPDATE
+          FOR UPDATE OF hc, ha
         `,
         [assignmentId, student.studentId],
       );
@@ -2643,15 +2701,15 @@ app.post(
               teacher_id = EXCLUDED.teacher_id,
               enrollment_id = EXCLUDED.enrollment_id,
               required_score = EXCLUDED.required_score,
-              status = CASE
-                WHEN homework_corrections.status = 'Cancelled' THEN 'Required'
-                ELSE homework_corrections.status
-              END,
               updated_at = NOW()
+            WHERE homework_corrections.status <> 'Cancelled'
             RETURNING id, assignment_id, student_id, enrollment_id, teacher_id, attempt_number, status, score
           `,
           [assignmentId, nextAttempt, row.student_id, row.teacher_id, row.enrollment_id, row.score],
         );
+        if (nextCorrection.rowCount === 0) {
+          throw createHttpError(409, "Следующая работа над ошибками отменена.");
+        }
         row = nextCorrection.rows[0];
       }
 
@@ -2717,6 +2775,7 @@ app.post(
 
     try {
       await client.query("BEGIN");
+      await lockHomeworkAccess(client, assignmentId, student.studentId);
       const assignment = await client.query(
         `
           SELECT
@@ -2731,7 +2790,7 @@ app.post(
           FROM homework_assignments ha
           JOIN homework_templates ht ON ht.id = ha.template_id
           JOIN courses c ON c.id = ht.course_id
-          LEFT JOIN lessons l ON l.id = ht.lesson_id
+          LEFT JOIN lessons l ON l.id = ht.lesson_id AND l.course_id = c.id
           LEFT JOIN course_enrollments ce ON ce.id = ha.enrollment_id
           WHERE ha.id = $1
             AND ha.student_id = $2
@@ -2754,7 +2813,7 @@ app.post(
         throw createHttpError(400, "Преподаватель ещё не добавил разбор и ДЗ V.2.0 к этому уроку.");
       }
 
-      await ensureReviewHomeworkAssignmentsForLesson(client, base.lesson_id, base.homework_review_homework_url);
+      await ensureReviewHomeworkAssignmentsForLesson(client, base.lesson_id, base.homework_review_homework_url, assignmentId);
 
       const reviewAssignment = await client.query(
         `
@@ -2769,7 +2828,7 @@ app.post(
       );
 
       if (reviewAssignment.rowCount === 0) {
-        throw createHttpError(500, "ДЗ V.2.0 не удалось подготовить в базе.");
+        throw createHttpError(409, "ДЗ V.2.0 недоступно для сдачи.");
       }
 
       const row = reviewAssignment.rows[0];
@@ -2822,7 +2881,7 @@ app.post(
 app.get(
   "/api/notes",
   asyncRoute(async (request, response) => {
-    const student = await getStudentByToken(request, { required: false });
+    const student = await getCourseStudent(request, response);
     response.json(await getNotes("", student?.studentId || 0));
   }),
 );
@@ -2830,7 +2889,7 @@ app.get(
 app.get(
   "/api/courses/:slug/notes",
   asyncRoute(async (request, response) => {
-    const student = await getStudentByToken(request, { required: false });
+    const student = await getCourseStudent(request, response);
     response.json(await getNotes(request.params.slug, student?.studentId || 0));
   }),
 );
@@ -2850,18 +2909,20 @@ async function getNotes(slug = "", studentId = 0) {
         n.material_type AS "materialType",
         n.author AS "authorName",
         n.file_url AS "fileUrl",
-        (ce.id IS NOT NULL) AS "isOwned"
+        COALESCE((${activeStudentCourseSql}), FALSE) AS "isOwned"
       FROM notes n
       JOIN courses c ON c.id = n.course_id
-      LEFT JOIN lessons l ON l.id = n.lesson_id
+      LEFT JOIN lessons l ON l.id = n.lesson_id AND l.course_id = c.id
       LEFT JOIN course_enrollments ce
         ON ce.course_id = c.id
        AND ce.student_id = $2
-       AND ce.status = 'Active'
       WHERE n.active = TRUE
         AND ($1 = '' OR c.slug = $1)
         AND c.status = 'Active'
-        AND (ce.id IS NOT NULL OR l.lesson_number = 1)
+        AND (
+          (${activeStudentCourseSql})
+          OR l.lesson_number = 1
+        )
       ORDER BY c.id, l.lesson_number, n.id
     `,
     [slug, studentId],
@@ -2872,21 +2933,24 @@ async function getNotes(slug = "", studentId = 0) {
 
 app.get(
   "/api/streams",
-  asyncRoute(async (_request, response) => {
-    response.json(await getStreams(""));
+  asyncRoute(async (request, response) => {
+    const student = await getCourseStudent(request, response);
+    response.json(await getStreams("", student?.studentId || 0));
   }),
 );
 
 app.get(
   "/api/courses/:slug/streams",
   asyncRoute(async (request, response) => {
-    response.json(await getStreams(request.params.slug));
+    const student = await getCourseStudent(request, response);
+    response.json(await getStreams(request.params.slug, student?.studentId || 0));
   }),
 );
 
 app.get(
   "/api/streams/:id/chat",
   asyncRoute(async (request, response) => {
+    response.set("Cache-Control", "private, no-store");
     const student = await getStudentByToken(request);
     const streamId = toInt(request.params.id, 0);
 
@@ -2898,6 +2962,8 @@ app.get(
       `
         SELECT
           ls.id AS "streamId",
+          c.status = 'Active' AS course_active,
+          ce.status AS enrollment_status,
           ls.title AS "streamTitle",
           ls.starts_at AS "startsAt",
           c.title AS "courseTitle",
@@ -2905,15 +2971,14 @@ app.get(
           l.title AS "lessonTitle"
         FROM live_streams ls
         JOIN courses c ON c.id = ls.course_id
-        LEFT JOIN lessons l ON l.id = ls.lesson_id
+        LEFT JOIN course_enrollments ce ON ce.course_id = c.id AND ce.student_id = $2
+        LEFT JOIN lessons l ON l.id = ls.lesson_id AND l.course_id = c.id
         WHERE ls.id = $1
       `,
-      [streamId],
+      [streamId, student.studentId],
     );
-
-    if (!stream) {
-      throw createHttpError(404, "Трансляция не найдена.");
-    }
+    requireStudentCourseAccess(stream);
+    const { course_active, enrollment_status, ...streamDetails } = stream;
 
     const messages = await dbQuery(
       `
@@ -2927,19 +2992,22 @@ app.get(
           pb.badge_name AS "badgeName",
           pb.css_class AS "badgeClass"
         FROM live_stream_messages lsm
+        JOIN live_streams ls ON ls.id = lsm.stream_id
+        JOIN courses c ON c.id = ls.course_id
+        JOIN course_enrollments ce ON ce.course_id = c.id AND ce.student_id = $2
         JOIN students s ON s.id = lsm.student_id
         LEFT JOIN profile_badges pb ON pb.id = s.active_badge_id
-        WHERE lsm.stream_id = $1
+        WHERE lsm.stream_id = $1 AND ${activeStudentCourseSql}
         ORDER BY lsm.created_at, lsm.id
         LIMIT 300
       `,
-      [streamId],
+      [streamId, student.studentId],
     );
     const studentProfileItems = await getStudentProfileItemsMap(messages.rows.map((row) => row.studentId));
 
     response.json({
       source: "database",
-      stream: { ...stream, startsAt: toDateText(stream.startsAt) },
+      stream: { ...streamDetails, startsAt: toDateText(streamDetails.startsAt) },
       currentStudentId: student.studentId,
       messages: messages.rows.map((row) => ({
         ...row,
@@ -2962,15 +3030,32 @@ app.post(
       throw createHttpError(400, "Выберите трансляцию и введите сообщение.");
     }
 
-    const stream = await dbOne("SELECT id FROM live_streams WHERE id = $1", [streamId]);
-    if (!stream) {
-      throw createHttpError(404, "Трансляция не найдена.");
-    }
+    const client = await requireDatabase().connect();
+    try {
+      await client.query("BEGIN");
+      const stream = await client.query(
+        `
+          SELECT c.id AS course_id, c.status = 'Active' AS course_active
+          FROM live_streams ls
+          JOIN courses c ON c.id = ls.course_id
+          WHERE ls.id = $1
+          FOR SHARE OF c, ls
+        `,
+        [streamId],
+      );
+      await lockStudentCourseEnrollment(client, stream.rows[0], student.studentId);
 
-    await dbQuery(
-      "INSERT INTO live_stream_messages (stream_id, student_id, message_text) VALUES ($1, $2, $3)",
-      [streamId, student.studentId, messageText],
-    );
+      await client.query(
+        "INSERT INTO live_stream_messages (stream_id, student_id, message_text) VALUES ($1, $2, $3)",
+        [streamId, student.studentId, messageText],
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
 
     response.status(201).json({ ok: true, source: "database" });
   }),
@@ -2984,7 +3069,7 @@ app.get(
   }),
 );
 
-async function getStreams(slug = "") {
+async function getStreams(slug = "", studentId = 0) {
   const result = await dbQuery(
     `
       SELECT
@@ -2996,12 +3081,14 @@ async function getStreams(slug = "") {
         ls.title AS "streamTitle",
         ls.starts_at AS "startsAt",
         ls.ends_at AS "endsAt",
-        ls.stream_link AS "streamLink",
-        ls.record_link AS "recordLink",
+        CASE WHEN ${activeStudentCourseSql} THEN ls.stream_link END AS "streamLink",
+        CASE WHEN ${activeStudentCourseSql} THEN ls.record_link END AS "recordLink",
+        ce.status AS "enrollmentStatus",
         ls.status
       FROM live_streams ls
       JOIN courses c ON c.id = ls.course_id
-      LEFT JOIN lessons l ON l.id = ls.lesson_id
+      LEFT JOIN course_enrollments ce ON ce.course_id = c.id AND ce.student_id = $2
+      LEFT JOIN lessons l ON l.id = ls.lesson_id AND l.course_id = c.id
       WHERE ls.status IN ('Planned', 'Live')
         AND c.status = 'Active'
         AND (
@@ -3012,7 +3099,7 @@ async function getStreams(slug = "") {
         AND ($1 = '' OR c.slug = $1)
       ORDER BY ls.starts_at, ls.id
     `,
-    [slug],
+    [slug, studentId],
   );
 
   return {
