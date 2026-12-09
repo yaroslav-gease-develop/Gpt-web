@@ -301,6 +301,12 @@ test("course access with isolated PostgreSQL fixtures", { timeout: 30000 }, asyn
       assert.equal(response.data.streams.some((item) => item.streamId === streamId), canRead);
     }
 
+    await query("INSERT INTO courses (slug, title) VALUES ('empty-course-fixture', 'Empty course fixture')");
+    const emptyCourse = await request("courses/empty-course-fixture/lessons", enrolled.headers);
+    assert.equal(emptyCourse.status, 200, emptyCourse.data.message);
+    assert.equal(emptyCourse.data.course.lessonsTotal, 0);
+    assert.deepEqual(emptyCourse.data.lessons, []);
+
     await query("UPDATE courses SET status = 'Archived' WHERE id = $1", [courseId]);
     assert.equal((await request(scoped + "lessons", enrolled.headers)).status, 404);
     assert.equal((await request(chat, enrolled.headers)).status, 404);

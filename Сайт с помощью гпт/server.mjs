@@ -2299,7 +2299,7 @@ async function getCourseLessons(slug, studentId = 0) {
         ${homeworkNeedsReviewSql("ha")} AS "needsHomeworkReview",
         ${correctionAttemptsJsonSql("ha")} AS "correctionAttempts"
       FROM courses c
-      JOIN lessons l ON l.course_id = c.id
+      LEFT JOIN lessons l ON l.course_id = c.id
       LEFT JOIN course_enrollments ce ON ce.course_id = c.id AND ce.student_id = $2
       LEFT JOIN curators cu ON cu.id = COALESCE(ce.curator_id, c.curator_id)
       LEFT JOIN homework_templates ht ON ht.lesson_id = l.id AND ht.course_id = c.id AND ht.active = TRUE
@@ -2320,7 +2320,7 @@ async function getCourseLessons(slug, studentId = 0) {
 
   const first = rows.rows[0];
   const isOwned = Boolean(first.hasAccess);
-  const rawLessons = rows.rows.map((row) => ({
+  const rawLessons = rows.rows.filter((row) => row.lessonId !== null).map((row) => ({
     lessonId: row.lessonId,
     lessonNumber: row.lessonNumber,
     lessonTitle: row.lessonTitle,

@@ -433,6 +433,8 @@ const detailLessons = document.querySelector("#detail-lessons");
 const detailProgressText = document.querySelector("#detail-progress-text");
 const breadcrumbCourse = document.querySelector("#breadcrumb-course");
 const coursePage = document.querySelector("[data-page='course']");
+const courseLoadStatus = document.querySelector("#course-load-status");
+const courseContent = coursePage.querySelectorAll("[data-course-content], [data-course-panel]");
 const donut = document.querySelector(".donut");
 const lessonList = document.querySelector("#lesson-list");
 const homeworkList = document.querySelector("#homework-list");
@@ -508,7 +510,8 @@ const messageEmojiToggle = document.querySelector("[data-message-emoji-toggle]")
 let currentCourseKey = "math";
 let currentCourseView = "lessons";
 let currentCourseAccess = null;
-let currentLessons = getFallbackLessons("math");
+let currentLessons = [];
+let courseLoadId = 0;
 let libraryLoaded = false;
 let libraryAccessKey = "";
 let latestLibraryNotes = [];
@@ -723,7 +726,6 @@ function clearStoredAccount() {
   latestStudentCalls = [];
   closeStreamChat();
   document.querySelector("#stream-chat-messages")?.replaceChildren();
-  renderCourseData(getFallbackLessons(currentCourseKey), { isOwned: false });
   refreshVisibleStreamCards();
   loadStreams();
 
@@ -731,6 +733,10 @@ function clearStoredAccount() {
     localStorage.removeItem("tutor-current-account");
   } catch (error) {
     console.info("Не удалось очистить аккаунт локально.", error);
+  }
+
+  if (isPageVisible("course")) {
+    openCourse(currentCourseKey, currentCourseView);
   }
 }
 
@@ -1840,7 +1846,7 @@ function updateCourseCuratorPanel(courseAccess = currentCourseAccess) {
 
   const accountCourse = getAccountCourse(currentCourseKey);
   const curator = getCurrentCourseCurator();
-  const hasCourseAccess = Boolean(currentCourseAccess?.isOwned || accountCourse?.isOwned);
+  const hasCourseAccess = Boolean(currentCourseAccess?.isOwned ?? accountCourse?.isOwned);
 
   if (detailCuratorName) {
     detailCuratorName.textContent = curator.curatorName || "Куратор курса";
@@ -1930,7 +1936,9 @@ function applyAccountToUi(account = latestAccount) {
   if (currentAccountMode === "profile") {
     loadAccountFriends();
   }
-  applyCourseDetailProgress(currentCourseKey, getAccountCourse(currentCourseKey));
+  if (currentCourseAccess?.isOwned) {
+    applyCourseDetailProgress(currentCourseKey, getAccountCourse(currentCourseKey));
+  }
   renderGlobalNotifications();
 }
 
@@ -8385,6 +8393,10 @@ async function loadLessonsFromApi(courseKey) {
     cache: "no-store",
   });
 
+  if (response.status === 404) {
+    return null;
+  }
+
   if (!response.ok) {
     throw new Error(`Не удалось получить уроки: ${response.status}`);
   }
@@ -8879,6 +8891,7 @@ async function submitStreamChatMessage(event) {
 
 async function loadStreamsUncached(courseKey = "") {
   const authToken = getCurrentAuthToken();
+  const loadId = courseLoadId;
   let streams = [];
 
   try {
@@ -8888,7 +8901,7 @@ async function loadStreamsUncached(courseKey = "") {
     console.info("Трансляции из базы не загружены, показано запасное расписание.", error);
   }
 
-  if (authToken !== getCurrentAuthToken() || (courseKey && courseKey !== currentCourseKey)) {
+  if (authToken !== getCurrentAuthToken() || (courseKey && !isCourseLoadCurrent(loadId, authToken))) {
     return [];
   }
   streams = sortUpcomingEvents(streams);
@@ -8930,7 +8943,11 @@ async function loadStreamsUncached(courseKey = "") {
 }
 
 async function loadStreams(courseKey = "") {
-  const cacheKey = JSON.stringify([courseKey, getCurrentAuthToken()]);
+  if (courseKey && (courseKey !== currentCourseKey || !courseLoadStatus.hidden)) {
+    return [];
+  }
+
+  const cacheKey = JSON.stringify([courseKey, getCurrentAuthToken(), courseKey ? courseLoadId : null]);
 
   if (streamLoadPromises.has(cacheKey)) {
     return streamLoadPromises.get(cacheKey);
@@ -8980,10 +8997,6 @@ function startStreamStatusRefresh() {
       loadStreams(currentCourseKey);
     }
   }, 60 * 1000);
-}
-
-function getFallbackLessons(courseKey) {
-  return (fallbackLessons[courseKey] || fallbackLessons.math).map(normalizeLesson);
 }
 
 function getFallbackNotesLibrary() {
@@ -10111,7 +10124,9 @@ function renderLessonRow(lesson) {
 }
 
 function renderLessons(lessons) {
-  lessonList.innerHTML = lessons.map(renderLessonRow).join("");
+  lessonList.innerHTML = lessons.length
+    ? lessons.map(renderLessonRow).join("")
+    : '<div class="resource-empty">Уроки для этого курса пока не добавлены.</div>';
 }
 
 function getHomeworkListScoreMeta(lesson, lessonStatus, effectiveStatus) {
@@ -10919,76 +10934,88 @@ function showLockedCourseNotice(courseKey) {
   }
 }
 
+function setCourseLoadStatus(message) {
+  courseLoadStatus.textContent = message;
+  courseLoadStatus.hidden = !message;
+  courseContent.forEach((element) => {
+    element.hidden = Boolean(message);
+  });
+}
+
+function isCourseLoadCurrent(loadId, authToken) {
+  return loadId === courseLoadId && authToken === getCurrentAuthToken() && isPageVisible("course");
+}
+
 async function openCourse(courseKey, viewName = "lessons") {
   const authToken = getCurrentAuthToken();
+  const loadId = ++courseLoadId;
   courseKey = normalizeCourseKey(courseKey);
   currentCourseKey = courseKey;
-  currentCourseView = viewName;
-  const course = courseData[courseKey] || courseData.math;
-  const themeKey = getCourseThemeKey(courseKey);
-  const fallbackLessonCount = getFallbackLessonCount(courseKey);
-  const isGuest = !hasAuthenticatedAccount();
-  const accountCourse = getAccountCourse(courseKey);
-  const hasFullCourseAccess = Boolean(accountCourse?.isOwned);
-  const isPreviewAccess = !hasFullCourseAccess;
-  currentCourseAccess = accountCourse || null;
+  currentCourseAccess = null;
+  latestCourseStreams = [];
 
-  coursePage?.setAttribute("data-course-theme", themeKey);
-  detailTitle.textContent = course.title;
-  detailDescription.textContent = course.description;
-  detailLessons.textContent = isPreviewAccess ? `1 из ${fallbackLessonCount} ${getLessonGenitiveWord(fallbackLessonCount)} открыт` : course.lessonsText;
-  detailProgressText.textContent = isPreviewAccess
-    ? isGuest
-      ? "Остальные уроки откроются после регистрации"
-      : "Остальные уроки откроются после покупки курса"
-    : course.progressText;
-  breadcrumbCourse.textContent = course.breadcrumb;
-
-  detailIcon.className = `course-illustration course-hero__icon ${course.iconClass}`;
-  detailIcon.querySelector("use").setAttribute("href", course.iconSymbol);
-  updateCourseCuratorPanel(accountCourse || { curatorName: "Загружаю куратора..." });
-  const guestPercent = fallbackLessonCount > 0 ? Math.round(100 / fallbackLessonCount) : 0;
-  donut.style.setProperty("--value", String(isPreviewAccess ? guestPercent : course.donut));
-  donut.querySelector("span").textContent = isPreviewAccess ? `${guestPercent}%` : `${course.donut}%`;
-
-  renderCourseData(getFallbackLessons(courseKey), { ...(accountCourse || {}), isOwned: hasFullCourseAccess });
-  renderStreamCards(courseStreamList, getFallbackStreams(courseKey));
+  setCourseLoadStatus("Загружаем курс…");
+  breadcrumbCourse.textContent = "Курс";
+  renderCourseData([]);
+  courseStreamList.replaceChildren();
+  detailNextStream.textContent = "загрузка";
   showPage("course");
   setActiveStudyNav();
   setCourseView(viewName);
-  applyCourseDetailProgress(courseKey, getAccountCourse(courseKey));
-  loadStreams(courseKey);
   history.replaceState(null, "", `#course-${courseKey}`);
 
+  let result;
   try {
-    const result = await loadLessonsFromApi(courseKey);
-    if (currentCourseKey === courseKey && authToken === getCurrentAuthToken() && result.lessons.length > 0) {
-      renderCourseData(result.lessons, result.course);
-      if (!hasAuthenticatedAccount() || result.course?.isOwned === false) {
-        const lessonCount = result.course?.lessonsTotal || result.lessons.length;
-        const previewCount = result.lessons.filter((lesson) => Number(lesson.lessonNumber) === 1).length;
-        const previewPercent = lessonCount > 0 ? Math.round((100 * previewCount) / lessonCount) : 0;
-        detailLessons.textContent = `${previewCount} из ${lessonCount} ${getLessonGenitiveWord(lessonCount)} открыто`;
-        detailProgressText.textContent = getCourseAccessMessage(result.course?.enrollmentStatus);
-        donut.style.setProperty("--value", String(previewPercent));
-        donut.querySelector("span").textContent = `${previewPercent}%`;
-      } else if (result.course?.isOwned) {
-        applyCourseDetailProgress(
-          courseKey,
-          normalizeAccountCourse({
-            ...result.course,
-            courseSlug: courseKey,
-            courseTitle: course.title,
-            isOwned: result.course.isOwned,
-            pointsEarned: getAccountCourse(courseKey)?.pointsEarned || 0,
-          }),
-        );
-      }
-      setCourseView(currentCourseView);
-    }
+    result = await loadLessonsFromApi(courseKey);
   } catch (error) {
-    console.info("Уроки показаны из локального демо-набора. Проверьте работу API-сервера и базы данных.", error);
+    if (isCourseLoadCurrent(loadId, authToken)) {
+      setCourseLoadStatus("Не удалось загрузить курс. Обновите страницу, чтобы повторить попытку.");
+      console.info("Курс не загрузился.", error);
+    }
+    return;
   }
+
+  if (!isCourseLoadCurrent(loadId, authToken)) {
+    return;
+  }
+
+  if (!result) {
+    setCourseLoadStatus("Этот курс недоступен.");
+    return;
+  }
+
+  const { course, lessons } = result;
+  const appearance = courseData[courseKey] || courseData.math;
+  const title = course?.courseTitle || appearance.title;
+  coursePage.setAttribute("data-course-theme", getCourseThemeKey(courseKey, title));
+  detailTitle.textContent = title;
+  detailDescription.textContent = course?.courseDescription || appearance.description;
+  breadcrumbCourse.textContent = courseData[courseKey]?.breadcrumb || title;
+  detailIcon.className = `course-illustration course-hero__icon ${appearance.iconClass}`;
+  detailIcon.querySelector("use").setAttribute("href", appearance.iconSymbol);
+
+  renderCourseData(lessons, course || { isOwned: false });
+  if (course?.isOwned) {
+    applyCourseDetailProgress(courseKey, normalizeAccountCourse({
+      ...course,
+      pointsEarned: getAccountCourse(courseKey)?.pointsEarned || 0,
+    }));
+  } else {
+    const lessonCount = course?.lessonsTotal ?? lessons.length;
+    const previewCount = lessons.filter((lesson) => Number(lesson.lessonNumber) === 1).length;
+    const previewPercent = lessonCount > 0 ? Math.round((100 * previewCount) / lessonCount) : 0;
+    detailLessons.textContent = lessonCount
+      ? `${previewCount} из ${lessonCount} ${getLessonGenitiveWord(lessonCount)} открыто`
+      : "Уроков пока нет";
+    detailProgressText.textContent = lessonCount ? getCourseAccessMessage(course?.enrollmentStatus) : "Прогресс появится после добавления уроков";
+    donut.style.setProperty("--value", String(previewPercent));
+    donut.querySelector("span").textContent = `${previewPercent}%`;
+    const points = document.querySelector("#detail-points-earned");
+    points.textContent = "0";
+  }
+
+  setCourseLoadStatus("");
+  loadStreams(courseKey);
 }
 
 async function submitApplication(event) {
