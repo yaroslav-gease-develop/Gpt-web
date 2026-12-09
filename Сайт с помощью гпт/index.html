@@ -205,6 +205,18 @@
         </header>
 
         <main class="content" id="app-content">
+          <div class="resource-empty" data-session-notice="student" hidden>
+            <p role="status"></p>
+            <button type="button" class="submit-button" aria-label="Повторить загрузку кабинета ученика">Повторить</button>
+          </div>
+          <div class="resource-empty" data-session-notice="staff" hidden>
+            <p role="status"></p>
+            <button type="button" class="submit-button" aria-label="Повторить загрузку кабинета команды">Повторить</button>
+          </div>
+          <div class="resource-empty" data-session-notice="workspace" hidden>
+            <p role="status"></p>
+            <button type="button" class="submit-button" aria-label="Повторить загрузку данных команды">Повторить</button>
+          </div>
           <section class="page-grid home-page" data-page="home">
             <div class="primary-column">
               <header class="page-heading home-heading">
@@ -1292,7 +1304,7 @@
       </section>
     </div>
 
-    <script src="script.js?v=library-shop-20260727"></script>
+    <script src="script.js?v=yar-49-session-resilience"></script>
   </body>
 </html>
 
