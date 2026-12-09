@@ -553,6 +553,12 @@ let currentAccountTab = "profile";
 let currentAccountMode = "profile";
 let currentShopSection = "all";
 let currentStaffShopSection = "all";
+let studentShopRequest = null;
+let staffWorkspaceRequest = null;
+let staffShopLoadError = "";
+let shopLoginRequested = false;
+const shopActions = { student: null, staff: null };
+const shopPreviewCodes = { student: "", staff: "" };
 const SITE_THEME_CACHE_KEY = "tutor-site-theme";
 
 function isPageVisible(pageName) {
@@ -1319,7 +1325,9 @@ function setAccountMode(mode = "profile") {
     accountSideColumn.classList.toggle("is-hidden", isPointsMode);
   }
 
-  const visibleTabs = isPointsMode ? new Set(["shop", "achievements"]) : new Set(["profile", "progress", "friends", "status"]);
+  const visibleTabs = isPointsMode
+    ? new Set(hasAuthenticatedAccount() ? ["shop", "achievements"] : ["shop"])
+    : new Set(["profile", "progress", "friends", "status"]);
   accountTabs.forEach((tab) => {
     const visible = visibleTabs.has(tab.dataset.accountTab || "");
     tab.classList.toggle("is-hidden", !visible);
@@ -1329,7 +1337,7 @@ function setAccountMode(mode = "profile") {
   document.querySelector(".account-tabs")?.classList.remove("is-hidden");
 
   if (isPointsMode) {
-    setAccountTab(currentAccountTab === "achievements" ? "achievements" : "shop");
+    setAccountTab(visibleTabs.has(currentAccountTab) ? currentAccountTab : "shop");
     return;
   }
 
@@ -1481,7 +1489,9 @@ function updateProfileSummary(account = latestAccount) {
   }
 
   if (accountProfileStatus) {
-    const activeBadge = account?.student?.activeBadge || null;
+    const activeBadge = Array.isArray(latestShop?.badges)
+      ? latestShop.badges.find((badge) => badge.isEquipped)
+      : account?.student?.activeBadge;
     const activeBadgeMarkup = renderProfileBadgeMarkup(activeBadge, "profile-status-badge");
     accountProfileStatus.innerHTML = hasSession
       ? `
@@ -1538,13 +1548,23 @@ function updatePointsPanels(account = latestAccount) {
 
 function applyGuestUi(message = "Войдите или создайте аккаунт, чтобы видеть личный прогресс.") {
   latestAccount = null;
+  latestShop = null;
+  studentShopRequest = null;
+  shopActions.student = null;
+  shopPreviewCodes.student = "";
+  if (currentAccountMode === "points") {
+    setAccountMode("points");
+  }
 
   if (profileName && !isStaffMode()) {
     profileName.textContent = "Гость";
   }
 
-  resetProfilePetAvatar();
-  applySiteTheme([]);
+  if (!isStaffMode()) {
+    resetProfilePetAvatar();
+    clearPixelPetElement(capybaraPreview);
+    applySiteTheme([]);
+  }
 
   if (accountStudentName) {
     accountStudentName.textContent = "Войдите в аккаунт";
@@ -1811,7 +1831,7 @@ function renderAccountAchievementsEmpty(message) {
   }
 
   if (accountAchievementsList) {
-    accountAchievementsList.innerHTML = `<div class="resource-empty">${escapeHtml(message)}</div>`;
+    accountAchievementsList.replaceChildren();
   }
 }
 
@@ -1910,12 +1930,12 @@ function applyAccountToUi(account = latestAccount) {
   }
 
   latestAccount = account;
-  if (Array.isArray(account.profileItems)) {
-    applySiteTheme(account.profileItems);
-    updateLibraryReader(account.profileItems);
+  if (Array.isArray(account.profileItems) && !isStaffMode()) {
+    const items = latestShop?.items || account.profileItems;
+    applyCapybaraOutfit(items);
   }
   updateProfileSummary(account);
-  updatePointsPanels(account);
+  updatePointsPanels(latestShop || account);
   applyAccountToCourseCards(account);
   renderAccountProgress(account);
   renderAccountAchievements(latestShop);
@@ -1926,21 +1946,23 @@ function applyAccountToUi(account = latestAccount) {
   renderGlobalNotifications();
 }
 
-function renderShopEmpty(message) {
-  latestShop = null;
-
+function renderShopEmpty(message, state = "guest") {
   if (shopBalance) {
-    shopBalance.textContent = hasAuthenticatedAccount() ? "Загружаю баланс..." : "Баланс появится после входа";
+    shopBalance.textContent = latestShop
+      ? `${formatNumber(latestShop.pointsTotal)} баллов`
+      : { guest: "Баланс появится после входа", pending: "Загружаю баланс…", error: "Баланс недоступен" }[state];
   }
 
   if (shopItemsList) {
-    shopItemsList.innerHTML = `<div class="resource-empty">${escapeHtml(message)}</div>`;
+    const action = {
+      guest: '<button type="button" class="submit-button" data-shop-login>Войти в магазин</button>',
+      error: '<button type="button" class="submit-button" data-shop-retry>Повторить</button>',
+    }[state] || "";
+    shopItemsList.innerHTML = `<div class="resource-empty"><p>${escapeHtml(message)}</p>${action}</div>`;
   }
 
-  renderAccountAchievementsEmpty(hasAuthenticatedAccount() ? "Достижения загрузятся вместе с магазином." : "Достижения появятся после входа.");
-
-  if (capybaraPreview) {
-    clearPixelPetPreview();
+  if (!latestShop) {
+    renderAccountAchievementsEmpty(message);
   }
 }
 
@@ -2255,8 +2277,8 @@ function getPixelPetAttributes(items = []) {
 
 function getLibraryStyleAttributes(items = []) {
   const equipped = (items || []).filter((item) => item?.isEquipped && item?.cssClass);
-  const book = equipped.find((item) => getShopSlot(item.itemType) === "library_book")?.cssClass || "library-book-math";
-  const place = equipped.find((item) => getShopSlot(item.itemType) === "library_place")?.cssClass || "library-place-home";
+  const book = equipped.find((item) => getShopSlot(item.itemType) === "library_book")?.cssClass || "";
+  const place = equipped.find((item) => getShopSlot(item.itemType) === "library_place")?.cssClass || "";
 
   return { book, place };
 }
@@ -2406,31 +2428,11 @@ function applyPixelPetOutfit(petElement, items = []) {
   }
 
   clearPixelPetElement(petElement);
-
-  items
-    .filter((item) => item.isEquipped && item.cssClass)
-    .forEach((item) => {
-      const slot = getShopSlot(item.itemType);
-
-      if (slot === "theme") {
-        return;
-      }
-
-      if (slot === "library_book" || slot === "library_place") {
-        return;
-      }
-
-      if (slot === "scene") {
-        getPixelPetSceneTarget(petElement)?.setAttribute("data-scene", item.cssClass);
-        return;
-      }
-
-      petElement.dataset[slot] = item.cssClass;
-    });
-}
-
-function clearPixelPetPreview() {
-  clearPixelPetElement(capybaraPreview);
+  const { attrs, scene } = getPixelPetAttributes(items);
+  Object.assign(petElement.dataset, attrs);
+  if (scene) {
+    getPixelPetSceneTarget(petElement)?.setAttribute("data-scene", scene);
+  }
 }
 
 function resetProfilePetAvatar() {
@@ -2439,14 +2441,81 @@ function resetProfilePetAvatar() {
 }
 
 function applyCapybaraOutfit(items = []) {
+  if (isStaffMode()) {
+    return;
+  }
   applySiteTheme(items);
-  applyPixelPetOutfit(capybaraPreview, items);
+  syncShopPreview(shopItemsList, "student", items);
   applyPixelPetOutfit(profilePetPreview, items);
   updateLibraryReader(items);
 
   if (profileAvatar && hasAuthenticatedAccount() && !isStaffMode()) {
     profileAvatar.classList.add("has-pet-avatar");
   }
+}
+
+function shopActionSession(role) {
+  return role === "staff"
+    ? (isStaffMode() ? currentStaff.staff.authToken : "")
+    : (!isStaffMode() && hasAuthenticatedAccount() ? getCurrentAuthToken() : "");
+}
+
+function renderShopActions(button, code, previewItem) {
+  const preview = previewItem && !["theme", "library_book", "library_place"].includes(getShopSlot(previewItem.itemType))
+    ? `<button type="button" class="shop-preview-button" data-shop-preview="${escapeHtml(previewItem.itemCode)}" aria-pressed="false">Примерить</button>`
+    : "";
+  return `<div class="shop-item__actions" data-shop-action-code="${escapeHtml(code)}">
+    ${button}${preview}<p class="shop-action-status" role="status"></p>
+  </div>`;
+}
+
+function syncShopPreview(list, role, items) {
+  const equipped = items.filter((item) => item.isEquipped);
+  const previewCode = shopPreviewCodes[role];
+  const previewItem = previewCode && items.find((item) => item.itemCode === previewCode);
+  const pet = role === "staff" ? document.querySelector(".staff-shop-pet__pet") : capybaraPreview;
+  applyPixelPetOutfit(pet, previewItem ? getShopPreviewItems(previewItem, equipped) : equipped);
+  list?.querySelectorAll("[data-shop-preview]").forEach((button) => {
+    const active = button.dataset.shopPreview === previewCode;
+    button.setAttribute("aria-pressed", String(active));
+    button.textContent = active ? "Сбросить примерку" : "Примерить";
+  });
+}
+
+function toggleShopPreview(button, role, items) {
+  if (!items) {
+    return;
+  }
+  const code = button.dataset.shopPreview;
+  shopPreviewCodes[role] = shopPreviewCodes[role] === code ? "" : code;
+  syncShopPreview(button.closest(".shop-items-list"), role, items);
+}
+
+function syncShopActions(list, role) {
+  const operation = shopActions[role];
+  const state = operation?.session === shopActionSession(role) ? operation : null;
+  list?.querySelectorAll("[data-shop-action-code]").forEach((actions) => {
+    const isCurrent = state?.code === actions.dataset.shopActionCode;
+    const message = isCurrent ? state.message : "";
+    const status = actions.querySelector(".shop-action-status");
+    const button = actions.querySelector("[data-shop-action]");
+    if (button) {
+      button.disabled = Boolean(state?.pending || (role === "student" && studentShopRequest));
+    }
+    status.textContent = message;
+    status.classList.toggle("is-error", Boolean(isCurrent && state.error));
+  });
+}
+
+function renderItemShopButton(item, prefix) {
+  const action = !item.isOwned ? "buy" : item.isEquipped ? "unequip" : "equip";
+  const label = {
+    buy: getShopSlot(item.itemType) === "theme" ? "Купить и применить" : "Купить",
+    equip: "Надеть",
+    unequip: "Снять",
+  }[action];
+
+  return `<button type="button" data-shop-action data-${prefix}-${action}="${escapeHtml(item.itemCode)}">${label}</button>`;
 }
 
 function renderBadgeShopSection(shop) {
@@ -2463,10 +2532,10 @@ function renderBadgeShopSection(shop) {
         .map((badge) => {
           const action = badge.isOwned
             ? badge.isEquipped
-              ? `<button type="button" data-badge-unequip="${escapeHtml(badge.badgeCode)}">Снять</button>`
-              : `<button type="button" data-badge-equip="${escapeHtml(badge.badgeCode)}">Надеть</button>`
+              ? `<button type="button" data-shop-action data-badge-unequip="${escapeHtml(badge.badgeCode)}">Снять</button>`
+              : `<button type="button" data-shop-action data-badge-equip="${escapeHtml(badge.badgeCode)}">Надеть</button>`
             : badge.badgeType === "shop"
-              ? `<button type="button" data-badge-buy="${escapeHtml(badge.badgeCode)}">Купить</button>`
+              ? `<button type="button" data-shop-action data-badge-buy="${escapeHtml(badge.badgeCode)}">Купить</button>`
               : `<button type="button" disabled>Откроется</button>`;
           const lockText = badge.badgeType === "achievement" && !badge.isOwned ? `Нужно ${formatNumber(badge.unlockPercent || 0)}% курса` : "";
 
@@ -2482,7 +2551,7 @@ function renderBadgeShopSection(shop) {
                   ${badge.isEquipped ? `<span class="resource-chip is-green">Активна</span>` : badge.isOwned ? `<span class="resource-chip is-green">Открыта</span>` : ""}
                 </div>
               </div>
-              <div class="shop-item__actions">${action}</div>
+              ${renderShopActions(action, `badge:${badge.badgeCode}`)}
             </article>
           `;
         })
@@ -2523,13 +2592,6 @@ function renderShop(shop) {
           <h3>${escapeHtml(getShopTypeLabel(slot))}</h3>
           ${sectionItems
             .map((item) => {
-              const buyLabel = getShopSlot(item.itemType) === "theme" ? "Купить и применить" : "Купить";
-              const action = item.isOwned
-                ? item.isEquipped
-                  ? `<button type="button" data-shop-unequip="${escapeHtml(item.itemCode)}">Снять</button>`
-                  : `<button type="button" data-shop-equip="${escapeHtml(item.itemCode)}">Надеть</button>`
-                : `<button type="button" data-shop-buy="${escapeHtml(item.itemCode)}">${escapeHtml(buyLabel)}</button>`;
-
               return `
                 <article class="shop-item"${getShopItemAttrs(item)}>
                   ${renderShopItemPreview(item, equippedItems)}
@@ -2542,9 +2604,7 @@ function renderShop(shop) {
                       ${item.isOwned ? `<span class="resource-chip is-green">${item.isEquipped ? "Надето" : "Куплено"}</span>` : ""}
                     </div>
                   </div>
-                  <div class="shop-item__actions">
-                    ${action}
-                  </div>
+                  ${renderShopActions(renderItemShopButton(item, "shop"), `item:${item.itemCode}`, item)}
                 </article>
               `;
             })
@@ -2567,31 +2627,54 @@ function renderShop(shop) {
       `
       : "";
   const content = libraryPreview || itemSections || badgeSection ? `${libraryPreview}${itemSections}${badgeSection}` : `<div class="resource-empty">${escapeHtml(emptyText)}</div>`;
+  const scrollTop = shopItemsList.scrollTop;
   shopItemsList.innerHTML = `${renderShopSectionTabs()}${content}`;
+  shopItemsList.scrollTop = scrollTop;
+  syncShopActions(shopItemsList, "student");
+  syncShopPreview(shopItemsList, "student", items);
   renderAccountAchievements(shop);
 }
 
 async function loadShop() {
-  if (!hasAuthenticatedAccount()) {
-    renderShopEmpty("Войдите в аккаунт, чтобы покупать одежду для капибары.");
+  const session = shopActionSession("student");
+  if (!session) {
+    if (!isStaffMode()) {
+      renderShopEmpty("Войдите, чтобы покупать предметы и сохранять образ капибары.");
+    }
     return null;
   }
 
-  renderShopEmpty("Загружаю магазин из базы...");
+  if (studentShopRequest?.session === session || shopActions.student?.pending) {
+    return null;
+  }
+
+  const request = { session };
+  studentShopRequest = request;
+  renderShopEmpty("Загружаю магазин…", "pending");
 
   try {
     const response = await apiFetch("/api/shop", { cache: "no-store" });
-    const shop = await response.json().catch(() => ({}));
+    const shop = await response.json();
 
-    if (!response.ok) {
-      throw new Error(shop.message || shop.error || "Не удалось загрузить магазин");
+    if (!response.ok || !Array.isArray(shop.items)) {
+      throw new Error(shop.message || shop.error || "Не удалось загрузить магазин.");
     }
 
-    renderShop(shop);
+    if (studentShopRequest === request && session === shopActionSession("student")) {
+      studentShopRequest = null;
+      renderShop(shop);
+    }
     return shop;
   } catch (error) {
-    renderShopEmpty(error.message || "Магазин не загрузился. Проверьте сервер.");
+    if (studentShopRequest === request && session === shopActionSession("student")) {
+      const message = error instanceof SyntaxError ? "Сервер вернул некорректный ответ." : error.message;
+      renderShopEmpty(`Магазин недоступен. ${message || ""}`.trim(), "error");
+    }
     return null;
+  } finally {
+    if (studentShopRequest === request) {
+      studentShopRequest = null;
+    }
   }
 }
 
@@ -2611,105 +2694,65 @@ async function refreshVisibleProfileSurfaces() {
   }
 }
 
-async function sendShopAction(endpoint, itemCode, extraPayload = {}) {
-  if (!hasAuthenticatedAccount()) {
-    renderShopEmpty("Войдите в аккаунт, чтобы покупать одежду для капибары.");
+async function sendShopUpdate(role, endpoint, payload) {
+  const session = shopActionSession(role);
+  if (!session || shopActions[role]?.pending || (role === "student" && studentShopRequest)) {
     return;
   }
+
+  const code = payload.badgeCode ? `badge:${payload.badgeCode}` : `item:${payload.itemCode}`;
+  const operation = { session, code, pending: true, message: "Обновляю…" };
+  const getList = () => role === "staff" ? document.querySelector(".staff-shop-list") : shopItemsList;
+  shopActions[role] = operation;
+  syncShopActions(getList(), role);
 
   try {
     const response = await apiFetch(endpoint, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ itemCode, ...extraPayload }),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
     });
     const shop = await response.json().catch(() => ({}));
 
-    if (!response.ok) {
-      throw new Error(shop.message || shop.error || "Не удалось обновить магазин");
+    if (shopActions[role] !== operation || shopActionSession(role) !== session) {
+      return;
+    }
+    if (!response.ok || !Array.isArray(shop.items)) {
+      throw new Error(shop.message || shop.error || "Не удалось обновить магазин. Повторите попытку.");
     }
 
-    renderShop(shop);
-    await loadAccount({ silent: true });
-    await refreshVisibleProfileSurfaces();
+    operation.message = "Готово.";
+    if (payload.itemCode === shopPreviewCodes[role] && shop.items.some((item) => item.itemCode === payload.itemCode && item.isEquipped)) {
+      shopPreviewCodes[role] = "";
+    }
+    if (role === "staff") {
+      staffWorkspaceRequest = null;
+      latestStaffWorkspace = { ...latestStaffWorkspace, staffShop: shop };
+      if (currentStaffPage === "messages") {
+        updateStaffWorkspaceHeader(currentStaffPage);
+      } else {
+        renderStaffPage(currentStaffPage);
+      }
+    } else {
+      studentShopRequest = null;
+      renderShop(shop);
+      if (payload.badgeCode) {
+        updateProfileSummary();
+      }
+      updatePointsPanels(shop);
+    }
+
+    void refreshVisibleProfileSurfaces();
   } catch (error) {
-    if (shopItemsList) {
-      shopItemsList.insertAdjacentHTML("afterbegin", `<div class="resource-empty">${escapeHtml(error.message || "Действие не выполнено.")}</div>`);
+    if (shopActions[role] === operation && shopActionSession(role) === session) {
+      operation.message = error.message || "Действие не выполнено. Повторите попытку.";
+      operation.error = true;
     }
-  }
-}
-
-async function sendBadgeAction(endpoint, badgeCode, extraPayload = {}) {
-  if (!hasAuthenticatedAccount()) {
-    renderShopEmpty("Войдите в аккаунт, чтобы управлять плашками.");
-    return;
-  }
-
-  try {
-    const response = await apiFetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ badgeCode, ...extraPayload }),
-    });
-    const shop = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      throw new Error(shop.message || shop.error || "Не удалось обновить плашку");
+  } finally {
+    if (shopActions[role] === operation) {
+      operation.pending = false;
+      syncShopActions(getList(), role);
     }
-
-    renderShop(shop);
-    await loadAccount({ silent: true });
-    await refreshVisibleProfileSurfaces();
-  } catch (error) {
-    if (shopItemsList) {
-      shopItemsList.insertAdjacentHTML("afterbegin", `<div class="resource-empty">${escapeHtml(error.message || "Действие с плашкой не выполнено.")}</div>`);
-    }
-  }
-}
-
-async function sendStaffShopAction(endpoint, itemCode, extraPayload = {}) {
-  if (!hasAuthenticatedStaff()) {
-    setStaffWorkspaceStatus("Войдите в аккаунт команды.", "error");
-    return;
-  }
-
-  setStaffWorkspaceStatus("Обновляю магазин команды...", "pending");
-
-  try {
-    const response = await apiFetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ itemCode, ...extraPayload }),
-    });
-    const result = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      throw new Error(result.message || result.error || "Не удалось обновить магазин команды.");
-    }
-
-    if (Array.isArray(result.items)) {
-      latestStaffWorkspace = {
-        ...(latestStaffWorkspace || {}),
-        staffShop: {
-          pointsTotal: Number(result.pointsTotal || 0),
-          items: result.items,
-        },
-      };
-      applySiteTheme(result.items);
-      renderStaffPage(currentStaffPage);
-    }
-
-    await loadStaffWorkspace();
-    await refreshVisibleProfileSurfaces();
-    setStaffWorkspaceStatus("Магазин команды обновлен.", "success");
-  } catch (error) {
-    setStaffWorkspaceStatus(error.message || "Не удалось обновить магазин команды.", "error");
   }
 }
 
@@ -2816,12 +2859,21 @@ async function submitAuthForm(event, endpoint, pendingText, successText) {
       throw new Error(account.message || account.error || "Не удалось выполнить действие");
     }
 
+    latestShop = null;
+    studentShopRequest = null;
+    shopActions.student = null;
+    shopPreviewCodes.student = "";
     saveStoredAccount(account);
     setAuthMode("student");
     applyAccountToUi(account);
     form.reset();
     setAuthStatus(successText, "success");
-    loadShop();
+    if (shopLoginRequested) {
+      shopLoginRequested = false;
+      openPoints();
+    } else {
+      loadShop();
+    }
     loadMessages();
   } catch (error) {
     setAuthStatus(error.message || "Не удалось связаться с сервером.", "error");
@@ -3098,8 +3150,8 @@ function updateStaffWorkspaceHeader(pageName) {
   const staffShopItemsForRender = staffShopItems || [];
   const staffEquippedItems = staffShopItemsForRender.filter((item) => item.isEquipped);
 
-  if (staffShopItems) {
-    applySiteTheme(staffShopItems);
+  if (isStaffMode()) {
+    applySiteTheme(staffShopItemsForRender);
   }
 
   if (title) {
@@ -3143,6 +3195,10 @@ function enterStaffMode(staff = currentStaff, pageName = "") {
 function exitStaffMode() {
   document.querySelector(".app")?.classList.remove("is-staff-mode", "is-staff-admin", "is-staff-teacher", "is-staff-curator");
   latestStaffWorkspace = null;
+  staffWorkspaceRequest = null;
+  staffShopLoadError = "";
+  shopActions.staff = null;
+  shopPreviewCodes.staff = "";
   currentStaffPage = "messages";
 
   if (hasAuthenticatedAccount()) {
@@ -3185,6 +3241,14 @@ async function loadStaffWorkspace({ silent = false } = {}) {
     return null;
   }
 
+  const session = shopActionSession("staff");
+  const request = {};
+  staffWorkspaceRequest = request;
+  staffShopLoadError = "";
+  if (currentStaffPage === "points") {
+    renderStaffPage("points");
+  }
+  const isCurrent = () => staffWorkspaceRequest === request && session === shopActionSession("staff");
   ensureStaffShell();
 
   if (!silent) {
@@ -3194,6 +3258,10 @@ async function loadStaffWorkspace({ silent = false } = {}) {
   try {
     const response = await apiFetch("/api/staff/workspace", { cache: "no-store" });
     const payload = await response.json().catch(() => ({}));
+
+    if (!isCurrent()) {
+      return null;
+    }
 
     if (!response.ok) {
       if (response.status === 401) {
@@ -3212,7 +3280,13 @@ async function loadStaffWorkspace({ silent = false } = {}) {
     renderStaffPage(currentStaffPage);
     return payload;
   } catch (error) {
-    setStaffWorkspaceStatus(error.message || "Не удалось загрузить данные команды.", "error");
+    if (isCurrent()) {
+      staffShopLoadError = error.message || "Не удалось загрузить данные команды.";
+      setStaffWorkspaceStatus(staffShopLoadError, "error");
+      if (currentStaffPage === "points") {
+        renderStaffPage("points");
+      }
+    }
     return null;
   }
 }
@@ -3791,6 +3865,13 @@ function renderStaffMetricCards() {
   `;
 }
 
+function renderStaffShopRetry() {
+  return `<div class="resource-empty" role="status">
+    <p>${escapeHtml(staffShopLoadError)}</p>
+    <button class="submit-button" type="button" data-staff-shop-retry>Повторить</button>
+  </div>`;
+}
+
 function renderStaffPoints() {
   const shop = latestStaffWorkspace?.staffShop || { pointsTotal: 0, items: [] };
   const items = shop.items || [];
@@ -3809,12 +3890,6 @@ function renderStaffPoints() {
           <h3>${escapeHtml(getShopTypeLabel(slot))}</h3>
           ${sectionItems
             .map((item) => {
-              const buyLabel = getShopSlot(item.itemType) === "theme" ? "Купить и применить" : "Купить";
-              const action = item.isOwned
-                ? item.isEquipped
-                  ? `<button type="button" data-staff-shop-unequip="${escapeHtml(item.itemCode)}">Снять</button>`
-                  : `<button type="button" data-staff-shop-equip="${escapeHtml(item.itemCode)}">Надеть</button>`
-                : `<button type="button" data-staff-shop-buy="${escapeHtml(item.itemCode)}">${escapeHtml(buyLabel)}</button>`;
               return `
                 <article class="shop-item"${getShopItemAttrs(item)}>
                   ${renderShopItemPreview(item, equippedItems)}
@@ -3828,7 +3903,7 @@ function renderStaffPoints() {
                       ${item.isOwned ? `<span class="resource-chip is-green">${item.isEquipped ? "Надето" : "Куплено"}</span>` : ""}
                     </div>
                   </div>
-                  <div class="shop-item__actions">${action}</div>
+                  ${renderShopActions(renderItemShopButton(item, "staff-shop"), `item:${item.itemCode}`, item)}
                 </article>
               `;
             })
@@ -3846,12 +3921,17 @@ function renderStaffPoints() {
         <span>Баланс</span>
         <strong>${escapeHtml(formatNumber(shop.pointsTotal || 0))}</strong>
       </div>
+      ${staffShopLoadError ? renderStaffShopRetry() : ""}
       <div class="staff-shop-layout">
         <div class="capybara-stage staff-capybara-stage" data-scene="${escapeHtml(staffPetScene)}" aria-label="Пиксельный питомец команды">
           ${renderPixelPetMarkup(equippedItems, { wrapperClass: "staff-shop-pet", petClass: "staff-shop-pet__pet" })}
         </div>
         <div class="shop-items-list staff-shop-list">
           ${renderShopSectionTabs(currentStaffShopSection, "data-staff-shop-section", { includeBadges: false })}
+          ${currentStaffShopSection === "library_style" ? `<section class="shop-section shop-library-preview-section">
+            <h3>Предпросмотр библиотеки</h3>
+            ${renderLibraryReaderMarkup(equippedItems)}
+          </section>` : ""}
           ${items.length ? sections || `<div class="resource-empty">В этом разделе пока нет предметов.</div>` : renderStaffEmpty("Предметы магазина пока не загрузились.")}
         </div>
       </div>
@@ -6972,7 +7052,9 @@ function renderStaffPage(pageName = currentStaffPage) {
   }
 
   if (!latestStaffWorkspace) {
-    content.innerHTML = renderLoadingCards("Загружаю рабочие данные команды из базы...", 4);
+    content.innerHTML = pageName === "points" && staffShopLoadError
+      ? renderStaffShopRetry()
+      : renderLoadingCards("Загружаю рабочие данные команды из базы...", 4);
     return;
   }
 
@@ -7012,6 +7094,9 @@ function renderStaffPage(pageName = currentStaffPage) {
 
   if (pageName === "points") {
     content.innerHTML = renderStaffPoints();
+    const list = content.querySelector(".staff-shop-list");
+    syncShopActions(list, "staff");
+    syncShopPreview(list, "staff", latestStaffWorkspace.staffShop?.items || []);
     return;
   }
 
@@ -7144,7 +7229,9 @@ async function submitStaffLogin(event) {
     updateStaffSessionUi(staff);
     form.reset();
     setStaffAuthStatus("Вход команды выполнен.", "success");
-    enterStaffMode(staff, "messages");
+    const page = shopLoginRequested ? "points" : "messages";
+    shopLoginRequested = false;
+    enterStaffMode(staff, page);
   } catch (error) {
     setStaffAuthStatus(error.message || "Не удалось связаться с сервером.", "error");
   } finally {
@@ -11282,6 +11369,24 @@ accountTabs.forEach((button) => {
 
 if (shopItemsList) {
   shopItemsList.addEventListener("click", (event) => {
+    if (event.target.closest("[data-shop-login]")) {
+      shopLoginRequested = true;
+      openAccount();
+      setAuthMode("student");
+      loginForm?.querySelector("[name='login']")?.focus();
+      return;
+    }
+    if (event.target.closest("[data-shop-retry]")) {
+      loadShop();
+      return;
+    }
+
+    const previewButton = event.target.closest("[data-shop-preview]");
+    if (previewButton) {
+      toggleShopPreview(previewButton, "student", latestShop?.items);
+      return;
+    }
+
     const sectionButton = event.target.closest("[data-shop-section]");
     const buyButton = event.target.closest("[data-shop-buy]");
     const equipButton = event.target.closest("[data-shop-equip]");
@@ -11303,42 +11408,42 @@ if (shopItemsList) {
     if (buyButton && !buyButton.disabled) {
       event.preventDefault();
       event.stopPropagation();
-      sendShopAction("/api/shop/purchase", buyButton.dataset.shopBuy);
+      sendShopUpdate("student", "/api/shop/purchase", { itemCode: buyButton.dataset.shopBuy });
       return;
     }
 
     if (equipButton && !equipButton.disabled) {
       event.preventDefault();
       event.stopPropagation();
-      sendShopAction("/api/shop/equip", equipButton.dataset.shopEquip);
+      sendShopUpdate("student", "/api/shop/equip", { itemCode: equipButton.dataset.shopEquip });
       return;
     }
 
     if (unequipButton && !unequipButton.disabled) {
       event.preventDefault();
       event.stopPropagation();
-      sendShopAction("/api/shop/equip", unequipButton.dataset.shopUnequip, { unequip: true });
+      sendShopUpdate("student", "/api/shop/equip", { itemCode: unequipButton.dataset.shopUnequip, unequip: true });
       return;
     }
 
     if (badgeBuyButton && !badgeBuyButton.disabled) {
       event.preventDefault();
       event.stopPropagation();
-      sendBadgeAction("/api/badges/purchase", badgeBuyButton.dataset.badgeBuy);
+      sendShopUpdate("student", "/api/badges/purchase", { badgeCode: badgeBuyButton.dataset.badgeBuy });
       return;
     }
 
     if (badgeEquipButton && !badgeEquipButton.disabled) {
       event.preventDefault();
       event.stopPropagation();
-      sendBadgeAction("/api/badges/equip", badgeEquipButton.dataset.badgeEquip);
+      sendShopUpdate("student", "/api/badges/equip", { badgeCode: badgeEquipButton.dataset.badgeEquip });
       return;
     }
 
     if (badgeUnequipButton && !badgeUnequipButton.disabled) {
       event.preventDefault();
       event.stopPropagation();
-      sendBadgeAction("/api/badges/equip", badgeUnequipButton.dataset.badgeUnequip, { unequip: true });
+      sendShopUpdate("student", "/api/badges/equip", { badgeCode: badgeUnequipButton.dataset.badgeUnequip, unequip: true });
     }
   });
 }
@@ -11364,10 +11469,8 @@ if (registerForm) {
 if (logoutButton) {
   logoutButton.addEventListener("click", () => {
     clearStoredAccount();
-    latestAccount = null;
     applyGuestUi();
     renderCourseData(currentLessons);
-    renderShopEmpty("Войдите в аккаунт, чтобы покупать одежду для капибары.");
     setAuthStatus("Вы вышли из аккаунта. Личные данные скрыты.", "success");
     loadMessages();
   });
@@ -11479,6 +11582,17 @@ document.addEventListener("click", (event) => {
     return;
   }
 
+  if (event.target.closest("[data-staff-shop-retry]")) {
+    loadStaffWorkspace();
+    return;
+  }
+
+  const staffPreviewButton = event.target.closest(".staff-shop-list [data-shop-preview]");
+  if (staffPreviewButton) {
+    toggleShopPreview(staffPreviewButton, "staff", latestStaffWorkspace?.staffShop?.items);
+    return;
+  }
+
   const staffShopBuyButton = event.target.closest("[data-staff-shop-buy]");
   const staffShopSectionButton = event.target.closest("[data-staff-shop-section]");
 
@@ -11491,7 +11605,7 @@ document.addEventListener("click", (event) => {
 
   if (staffShopBuyButton && !staffShopBuyButton.disabled) {
     event.preventDefault();
-    sendStaffShopAction("/api/staff/shop/purchase", staffShopBuyButton.dataset.staffShopBuy);
+    sendShopUpdate("staff", "/api/staff/shop/purchase", { itemCode: staffShopBuyButton.dataset.staffShopBuy });
     return;
   }
 
@@ -11499,7 +11613,7 @@ document.addEventListener("click", (event) => {
 
   if (staffShopEquipButton && !staffShopEquipButton.disabled) {
     event.preventDefault();
-    sendStaffShopAction("/api/staff/shop/equip", staffShopEquipButton.dataset.staffShopEquip);
+    sendShopUpdate("staff", "/api/staff/shop/equip", { itemCode: staffShopEquipButton.dataset.staffShopEquip });
     return;
   }
 
@@ -11507,7 +11621,7 @@ document.addEventListener("click", (event) => {
 
   if (staffShopUnequipButton && !staffShopUnequipButton.disabled) {
     event.preventDefault();
-    sendStaffShopAction("/api/staff/shop/equip", staffShopUnequipButton.dataset.staffShopUnequip, { unequip: true });
+    sendShopUpdate("staff", "/api/staff/shop/equip", { itemCode: staffShopUnequipButton.dataset.staffShopUnequip, unequip: true });
     return;
   }
 
@@ -12163,7 +12277,7 @@ if (hasAuthenticatedAccount(currentAccount)) {
   applyGuestUi();
 }
 
-if (hasAuthenticatedAccount(currentAccount)) {
+if (hasAuthenticatedAccount(currentAccount) && !isStaffMode() && currentAccountMode !== "points") {
   loadAccount({ silent: true });
   loadShop();
 }
