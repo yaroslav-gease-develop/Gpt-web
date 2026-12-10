@@ -436,6 +436,7 @@ const coursePreviewAccess = document.querySelector("#course-preview-access");
 const courseSignIn = document.querySelector("#course-sign-in");
 const returnToCourse = document.querySelector("#return-to-course");
 const detailProgressText = document.querySelector("#detail-progress-text");
+const detailProgressLabel = document.querySelector("#detail-progress-label");
 const breadcrumbCourse = document.querySelector("#breadcrumb-course");
 const coursePage = document.querySelector("[data-page='course']");
 const donut = document.querySelector(".donut");
@@ -1714,7 +1715,7 @@ function applyAccountToCourseCards(account = latestAccount) {
 }
 
 function applyCourseDetailProgress(courseKey = currentCourseKey, accountCourse = getAccountCourse(courseKey)) {
-  if (!accountCourse || currentCourseKey !== courseKey) {
+  if (!accountCourse?.isOwned || currentCourseKey !== courseKey) {
     return;
   }
 
@@ -1722,6 +1723,7 @@ function applyCourseDetailProgress(courseKey = currentCourseKey, accountCourse =
   const homeworkTotal = accountCourse.homeworkTotal || 0;
   const submittedText = homeworkTotal > 0 ? `${accountCourse.homeworkSubmitted} из ${homeworkTotal} ДЗ отправлено` : "ДЗ пока нет";
   const checkedText = homeworkTotal > 0 ? `${accountCourse.homeworkChecked} проверено из ${homeworkTotal}` : "Пока нет проверок";
+  detailProgressLabel.textContent = "Прогресс курса";
 
   if (detailLessons) {
     detailLessons.textContent = submittedText;
@@ -10889,6 +10891,28 @@ function showLockedCourseNotice(courseKey) {
 
 let courseRequestId = 0;
 
+function showCoursePreviewAvailability(lessonCount, isGuest) {
+  detailProgressLabel.textContent = "Доступность уроков";
+  let percent = 0;
+
+  if (lessonCount === null) {
+    detailLessons.textContent = "Доступность уроков пока неизвестна";
+    detailProgressText.textContent = "Проверяем по списку уроков";
+  } else if (lessonCount === 0) {
+    detailLessons.textContent = "Открытых уроков пока нет";
+    detailProgressText.textContent = "Пробный урок пока не опубликован";
+  } else {
+    percent = Math.round(100 / lessonCount);
+    detailLessons.textContent = `1 из ${lessonCount} ${getLessonGenitiveWord(lessonCount)} открыт`;
+    detailProgressText.textContent = isGuest
+      ? "Для остальных уроков и ДЗ войдите и получите доступ к курсу"
+      : "Остальные уроки и ДЗ откроются после покупки курса";
+  }
+
+  donut.style.setProperty("--value", String(percent));
+  donut.querySelector("span").textContent = lessonCount === null ? "—" : `${percent}%`;
+}
+
 async function openCourse(courseKey, viewName = "lessons", { focusHeading = false, openPreview = false } = {}) {
   const requestId = ++courseRequestId;
   courseKey = normalizeCourseKey(courseKey);
@@ -10896,7 +10920,6 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
   currentCourseView = viewName;
   const course = courseData[courseKey] || courseData.math;
   const themeKey = getCourseThemeKey(courseKey);
-  const fallbackLessonCount = getFallbackLessonCount(courseKey);
   const isGuest = !hasAuthenticatedAccount();
   const accountCourse = getAccountCourse(courseKey);
   const hasFullCourseAccess = Boolean(accountCourse?.isOwned);
@@ -10908,23 +10931,22 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
   coursePage?.setAttribute("data-course-theme", themeKey);
   detailTitle.textContent = course.title;
   detailDescription.textContent = course.description;
-  detailLessons.textContent = isPreviewAccess ? `1 из ${fallbackLessonCount} ${getLessonGenitiveWord(fallbackLessonCount)} открыт` : course.lessonsText;
-  detailProgressText.textContent = isPreviewAccess
-    ? isGuest
-      ? "Для остальных уроков войдите и получите доступ к курсу"
-      : "Остальные уроки откроются после покупки курса"
-    : course.progressText;
+  if (isPreviewAccess) {
+    showCoursePreviewAvailability(null, isGuest);
+  } else {
+    detailProgressLabel.textContent = "Прогресс курса";
+    detailLessons.textContent = course.lessonsText;
+    detailProgressText.textContent = course.progressText;
+    donut.style.setProperty("--value", String(course.donut));
+    donut.querySelector("span").textContent = `${course.donut}%`;
+  }
   breadcrumbCourse.textContent = course.breadcrumb;
 
   detailIcon.className = `course-illustration course-hero__icon ${course.iconClass}`;
   detailIcon.querySelector("use").setAttribute("href", course.iconSymbol);
   updateCourseCuratorPanel(accountCourse || { curatorName: "Загружаю куратора..." });
-  const guestPercent = fallbackLessonCount > 0 ? Math.round(100 / fallbackLessonCount) : 0;
-  donut.style.setProperty("--value", String(isPreviewAccess ? guestPercent : course.donut));
-  donut.querySelector("span").textContent = isPreviewAccess ? `${guestPercent}%` : `${course.donut}%`;
-
-  renderCourseData(openPreview ? [] : getFallbackLessons(courseKey), { ...(accountCourse || {}), isOwned: hasFullCourseAccess });
-  if (openPreview) {
+  renderCourseData(isPreviewAccess ? [] : getFallbackLessons(courseKey), { ...(accountCourse || {}), isOwned: hasFullCourseAccess });
+  if (isPreviewAccess) {
     lessonList.innerHTML = '<p class="resource-empty">Загружаем пробный урок…</p>';
   }
   renderStreamCards(courseStreamList, getFallbackStreams(courseKey));
@@ -10939,12 +10961,15 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
   try {
     const result = await loadLessonsFromApi(courseKey);
     if (requestId !== courseRequestId) return;
-    if (openPreview && !result.lessons.length) {
+    const courseAccess = result.course || { isOwned: hasFullCourseAccess };
+    if (!courseAccess.isOwned && !result.lessons.length) {
+      renderCourseData([], courseAccess);
+      showCoursePreviewAvailability(0, isGuest);
       lessonList.innerHTML = '<p class="resource-empty">Пробный урок пока не опубликован. Выберите другой курс в каталоге.</p>';
     }
     if (result.lessons.length > 0) {
-      renderCourseData(result.lessons, result.course);
-      if (openPreview) {
+      renderCourseData(result.lessons, courseAccess);
+      if (openPreview && !courseAccess.isOwned) {
         const firstLessonTitle = lessonList.querySelector(".lesson-copy h3");
         if (firstLessonTitle) {
           firstLessonTitle.textContent = `Пробный урок · ${firstLessonTitle.textContent}`;
@@ -10954,15 +10979,8 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
           }
         }
       }
-      if (!hasAuthenticatedAccount() || result.course?.isOwned === false) {
-        const lessonCount = result.course?.lessonsTotal || result.lessons.length;
-        const previewPercent = lessonCount > 0 ? Math.round(100 / lessonCount) : 0;
-        detailLessons.textContent = `1 из ${lessonCount} ${getLessonGenitiveWord(lessonCount)} открыт`;
-        detailProgressText.textContent = hasAuthenticatedAccount()
-          ? "Остальные уроки и ДЗ откроются после покупки курса"
-          : "Для остальных уроков и ДЗ войдите и получите доступ к курсу";
-        donut.style.setProperty("--value", String(previewPercent));
-        donut.querySelector("span").textContent = `${previewPercent}%`;
+      if (!courseAccess.isOwned) {
+        showCoursePreviewAvailability(courseAccess.lessonsTotal || result.lessons.length, isGuest);
       } else if (result.course?.isOwned) {
         applyCourseDetailProgress(
           courseKey,
@@ -10979,9 +10997,10 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
     }
   } catch (error) {
     if (requestId !== courseRequestId) return;
-    if (openPreview) {
+    if (isPreviewAccess) {
+      detailProgressText.textContent = "Не удалось проверить доступность";
       lessonList.innerHTML = '<div class="resource-empty"><p>Пробный урок не загрузился.</p><button class="home-summary__ghost" type="button">Повторить загрузку</button></div>';
-      lessonList.querySelector("button").addEventListener("click", () => openCourse(courseKey, "lessons", { focusHeading: true, openPreview: true }));
+      lessonList.querySelector("button").addEventListener("click", () => openCourse(courseKey, "lessons", { focusHeading: true, openPreview }));
       return;
     }
     console.info("Уроки показаны из локального демо-набора. Проверьте работу API-сервера и базы данных.", error);
