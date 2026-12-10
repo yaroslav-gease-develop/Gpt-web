@@ -179,7 +179,6 @@ class NavigationHistory(unittest.TestCase):
         expect(page).to_have_url(f"{SITE}/#home")
         self.assertEqual(page.evaluate("window.scrollY"), 400)
 
-
     def test_scroll_restores_previous_entry_after_reload(self):
         for width in (390, 1440):
             with self.subTest(width=width):
@@ -195,6 +194,39 @@ class NavigationHistory(unittest.TestCase):
                 expect(page).to_have_url(f"{SITE}/#home")
                 expect(page.locator('[data-page="home"]')).to_be_focused()
                 self.assertEqual(page.evaluate("window.scrollY"), 400)
+
+    def test_scroll_restores_distinct_entries_with_the_same_url(self):
+        for width in (390, 1440):
+            with self.subTest(width=width):
+                page = self.open_site(width)
+                initial_length = page.evaluate("history.length")
+                home = ".side-nav [data-open-home]"
+                library = ".side-nav [data-open-library]"
+                for position in (400, 550):
+                    page.evaluate("(top) => window.scrollTo({top, behavior: 'instant'})", position)
+                    self.assertEqual(page.evaluate("window.scrollY"), position)
+                    page.locator(library).evaluate("(button) => button.click()")
+                    self.assert_route(page, "#library", "library", library)
+                    if position == 400:
+                        page.locator(home).evaluate("(button) => button.click()")
+                        self.assert_route(page, "#home", "home", home)
+
+                page.reload(wait_until="domcontentloaded")
+                for position in (550, 400):
+                    page.go_back()
+                    self.assert_route(page, "#home", "home", home)
+                    expect(page.locator('[data-page="home"]')).to_be_focused()
+                    self.assertEqual(page.evaluate("window.scrollY"), position)
+                    if position == 550:
+                        page.go_back()
+                        self.assert_route(page, "#library", "library", library)
+
+                page.go_forward()
+                self.assert_route(page, "#library", "library", library)
+                page.go_forward()
+                self.assert_route(page, "#home", "home", home)
+                self.assertEqual(page.evaluate("window.scrollY"), 550)
+                self.assertEqual(page.evaluate("history.length"), initial_length + 3)
 
 
 if __name__ == "__main__":

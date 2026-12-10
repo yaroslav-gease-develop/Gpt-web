@@ -994,6 +994,27 @@ let restoringRoute = false;
 let routeEntryNumber = 0;
 const routeScrollPositions = new Map();
 
+function saveRouteScrollPosition(entryId) {
+  const position = window.scrollY;
+  routeScrollPositions.set(entryId, position);
+  try {
+    sessionStorage.setItem(`tutor-route-scroll:${entryId}`, String(position));
+  } catch {
+    // Keep in-document history working when session storage is unavailable.
+  }
+}
+
+function getRouteScrollPosition(entryId) {
+  if (routeScrollPositions.has(entryId)) {
+    return routeScrollPositions.get(entryId);
+  }
+  try {
+    return Number(sessionStorage.getItem(`tutor-route-scroll:${entryId}`)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 function showPage(pageName, hash, { replace = false, ...details } = {}) {
   const previousRoute = activeRoute;
   const previousEntry = history.state?.tutorRoute;
@@ -1002,7 +1023,7 @@ function showPage(pageName, hash, { replace = false, ...details } = {}) {
   const entryId = (useCurrentEntry && previousEntry?.id) || `${performance.timeOrigin}:${++routeEntryNumber}`;
 
   if (previousRoute && previousRoute.id !== entryId) {
-    routeScrollPositions.set(previousRoute.id, window.scrollY);
+    saveRouteScrollPosition(previousRoute.id);
   }
 
   activeRoute = { id: entryId, hash, ...details };
@@ -1031,7 +1052,8 @@ function showPage(pageName, hash, { replace = false, ...details } = {}) {
     currentPage.tabIndex = -1;
     currentPage.focus({ preventScroll: true });
   }
-  window.scrollTo({ top: restoringRoute ? routeScrollPositions.get(entryId) || 0 : 0, behavior: "instant" });
+  const scrollY = restoringRoute && previousEntry?.hash === hash ? getRouteScrollPosition(entryId) : 0;
+  window.scrollTo({ top: scrollY, behavior: "instant" });
 }
 
 function updateRouteDetails(details) {
@@ -12265,6 +12287,11 @@ function restoreRoute() {
 }
 
 history.scrollRestoration = "manual";
+window.addEventListener("pagehide", () => {
+  if (activeRoute) {
+    saveRouteScrollPosition(activeRoute.id);
+  }
+});
 window.addEventListener("popstate", restoreRoute);
 window.addEventListener("hashchange", restoreRoute);
 restoreRoute();
