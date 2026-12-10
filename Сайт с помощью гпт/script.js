@@ -67,7 +67,7 @@ const courseKeyAliases = {
 
 function normalizeCourseKey(courseKey) {
   const key = String(courseKey || "").trim();
-  return courseKeyAliases[key] || key;
+  return Object.hasOwn(courseKeyAliases, key) ? courseKeyAliases[key] : key;
 }
 
 const fallbackLessons = {
@@ -1009,25 +1009,97 @@ function apiFetch(url, options = {}) {
   });
 }
 
-function showPage(pageName) {
+let activeRoute = null;
+let restoringRoute = false;
+let routeEntryNumber = 0;
+const routeScrollPositions = new Map();
+
+function saveRouteScrollPosition(entryId) {
+  const position = window.scrollY;
+  routeScrollPositions.set(entryId, position);
+  try {
+    sessionStorage.setItem(`tutor-route-scroll:${entryId}`, String(position));
+  } catch {
+    // Keep in-document history working when session storage is unavailable.
+  }
+}
+
+function getRouteScrollPosition(entryId) {
+  if (routeScrollPositions.has(entryId)) {
+    return routeScrollPositions.get(entryId);
+  }
+  try {
+    return Number(sessionStorage.getItem(`tutor-route-scroll:${entryId}`)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function showPage(pageName, hash, { replace = false, ...details } = {}) {
+  const previousRoute = activeRoute;
+  const previousEntry = history.state?.tutorRoute;
+  const sameEntry = previousRoute?.hash === hash && location.hash === hash;
+  const useCurrentEntry = restoringRoute || replace || !previousRoute || sameEntry;
+  const entryId = (useCurrentEntry && previousEntry?.id) || `${performance.timeOrigin}:${++routeEntryNumber}`;
+
+  if (previousRoute && previousRoute.id !== entryId) {
+    saveRouteScrollPosition(previousRoute.id);
+  }
+
+  activeRoute = { id: entryId, hash, ...details };
+  if (useCurrentEntry) {
+    history.replaceState({ ...history.state, tutorRoute: activeRoute }, "", hash);
+  } else {
+    history.pushState({ tutorRoute: activeRoute }, "", hash);
+  }
+
+  let currentPage;
   document.querySelectorAll("[data-page]").forEach((page) => {
     const isCurrent = page.dataset.page === pageName;
     page.classList.toggle("is-hidden", !isCurrent);
     page.setAttribute("aria-hidden", String(!isCurrent));
+    if (isCurrent) {
+      currentPage = page;
+    }
   });
 
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (previousRoute?.hash === hash && previousRoute.id === entryId) {
+    return;
+  }
+
+  document.querySelector("[data-route-notice]")?.remove();
+  if (previousRoute && currentPage) {
+    currentPage.tabIndex = -1;
+    currentPage.focus({ preventScroll: true });
+  }
+  const scrollY = restoringRoute && previousEntry?.hash === hash ? getRouteScrollPosition(entryId) : 0;
+  window.scrollTo({ top: scrollY, behavior: "instant" });
+}
+
+function updateRouteDetails(details) {
+  activeRoute = { ...activeRoute, ...details };
+  history.replaceState({ ...history.state, tutorRoute: activeRoute }, "");
+}
+
+function showRouteNotice(message) {
+  document.querySelector("[data-route-notice]")?.remove();
+  const notice = document.createElement("p");
+  notice.dataset.routeNotice = "";
+  notice.className = "resource-empty";
+  notice.setAttribute("role", "status");
+  notice.textContent = message;
+  document.querySelector("[data-page]:not(.is-hidden)")?.prepend(notice);
 }
 
 function setActiveNav(pageName) {
   sideLinks.forEach((link) => {
-    const isHome = pageName === "home" && Boolean(link.dataset.openHome);
-    const isStudy = pageName === "study" && Boolean(link.dataset.openStudy);
-    const isMessages = pageName === "messages" && Boolean(link.dataset.openMessages);
-    const isLibrary = pageName === "library" && Boolean(link.dataset.openLibrary);
-    const isSupport = pageName === "support" && Boolean(link.dataset.openSupport);
-    const isAccount = pageName === "account" && Boolean(link.dataset.openAccount);
-    const isPoints = pageName === "points" && Boolean(link.dataset.openPoints);
+    const isHome = pageName === "home" && Object.hasOwn(link.dataset, "openHome");
+    const isStudy = pageName === "study" && Object.hasOwn(link.dataset, "openStudy");
+    const isMessages = pageName === "messages" && Object.hasOwn(link.dataset, "openMessages");
+    const isLibrary = pageName === "library" && Object.hasOwn(link.dataset, "openLibrary");
+    const isSupport = pageName === "support" && Object.hasOwn(link.dataset, "openSupport");
+    const isAccount = pageName === "account" && Object.hasOwn(link.dataset, "openAccount");
+    const isPoints = pageName === "points" && Object.hasOwn(link.dataset, "openPoints");
     link.classList.toggle("is-active", isHome || isStudy || isMessages || isLibrary || isSupport || isAccount || isPoints);
   });
 }
@@ -1093,10 +1165,9 @@ function renderLoadingCards(message = "Загружаем данные...", coun
   `;
 }
 
-function openHome() {
-  showPage("home");
+function openHome(options) {
+  showPage("home", "#home", options);
   setActiveNav("home");
-  history.replaceState(null, "", "#home");
   loadStreams();
 }
 
@@ -1105,17 +1176,15 @@ function setActiveStudyNav() {
 }
 
 function openLibrary() {
-  showPage("library");
+  showPage("library", "#library");
   setActiveNav("library");
-  history.replaceState(null, "", "#library");
   updateLibraryReader();
   loadNotesLibrary();
 }
 
 function openSupport() {
-  showPage("support");
+  showPage("support", "#support");
   setActiveNav("support");
-  history.replaceState(null, "", "#support");
 }
 
 function openMessages() {
@@ -1124,22 +1193,20 @@ function openMessages() {
     return;
   }
 
-  showPage("messages");
+  showPage("messages", "#messages");
   setActiveNav("messages");
-  history.replaceState(null, "", "#messages");
   loadMessages(currentConversationId, { markRead: true });
 }
 
-function openAccount() {
+function openAccount(options) {
   if (isStaffMode()) {
     openStaffPage("account");
     return;
   }
 
-  showPage("account");
+  showPage("account", "#account", options);
   setAccountMode("profile");
   setActiveNav("account");
-  history.replaceState(null, "", "#account");
   loadAccount();
   loadAccountFriends();
 }
@@ -1150,10 +1217,9 @@ function openPoints() {
     return;
   }
 
-  showPage("account");
+  showPage("account", "#points");
   setAccountMode("points");
   setActiveNav("points");
-  history.replaceState(null, "", "#points");
   loadAccount();
   loadShop();
 }
@@ -3183,7 +3249,7 @@ function updateStaffWorkspaceHeader(pageName) {
   }
 }
 
-function enterStaffMode(staff = currentStaff, pageName = "") {
+function enterStaffMode(staff = currentStaff, pageName = "", options) {
   if (!hasAuthenticatedStaff(staff)) {
     return;
   }
@@ -3205,7 +3271,7 @@ function enterStaffMode(staff = currentStaff, pageName = "") {
   const hashPage = location.hash.startsWith("#staff-") ? location.hash.replace("#staff-", "") : "";
   const fallbackPage = "messages";
   const requestedPage = pageName || hashPage || currentStaffPage || fallbackPage;
-  openStaffPage(requestedPage);
+  openStaffPage(requestedPage, options);
   loadStaffWorkspace({ silent: true });
 }
 
@@ -3224,13 +3290,18 @@ function exitStaffMode() {
     applyGuestUi();
   }
 
-  openAccount();
+  openAccount({ replace: true });
 }
 
-function openStaffPage(pageName = "messages") {
+function openStaffPage(pageName = "messages", options) {
   if (!hasAuthenticatedStaff()) {
     openAccount();
     return;
+  }
+
+  const isAllowedPage = getStaffNavItems().some((item) => item.page === pageName);
+  if (!isAllowedPage) {
+    pageName = "messages";
   }
 
   ensureStaffShell();
@@ -3238,19 +3309,18 @@ function openStaffPage(pageName = "messages") {
   setActiveStaffNav(pageName);
   updateStaffWorkspaceHeader(pageName);
 
-  if (pageName === "messages") {
-    showPage("messages");
-    setActiveNav("");
-    history.replaceState(null, "", "#staff-messages");
-    loadMessages(currentConversationId, { markRead: true });
-    return;
-  }
-
-  showPage("staff-workspace");
+  const page = pageName === "messages" ? "messages" : "staff-workspace";
+  showPage(page, `#staff-${pageName}`, options);
   setActiveNav("");
-  history.replaceState(null, "", `#staff-${pageName}`);
-  renderStaffPage(pageName);
-  cleanupStaffWorkspaceHeader();
+  if (pageName === "messages") {
+    loadMessages(currentConversationId, { markRead: true });
+  } else {
+    renderStaffPage(pageName);
+    cleanupStaffWorkspaceHeader();
+  }
+  if (!isAllowedPage) {
+    showRouteNotice("Этот раздел недоступен для вашей роли.");
+  }
 }
 
 async function loadStaffWorkspace({ silent = false } = {}) {
@@ -7272,9 +7342,12 @@ async function loadStaffMe() {
       throw new Error(staff.message || staff.error || "Сессия команды истекла");
     }
 
+    const roleChanged = getStaffProfile().role !== getStaffProfile(staff).role;
     saveStoredStaff(staff);
     updateStaffSessionUi(staff);
-    enterStaffMode(staff);
+    if (roleChanged || !isStaffMode()) {
+      enterStaffMode(staff, "", { replace: true });
+    }
     return staff;
   } catch (error) {
     clearStoredStaff();
@@ -8233,9 +8306,8 @@ async function startStudentFriendChat(friendId) {
     currentConversationId = result.activeConversationId;
     currentMessageTab = "friends";
     messageTabLockedByUser = false;
-    showPage("messages");
+    showPage("messages", "#messages");
     setActiveNav("messages");
-    history.replaceState(null, "", "#messages");
     await loadMessages(currentConversationId, { markRead: true });
     setMessageStatus("Чат с другом открыт.", "success");
   } catch (error) {
@@ -10982,10 +11054,9 @@ async function loadNotesLibrary() {
 }
 
 function openStudy(tabName = "owned") {
-  showPage("study");
+  showPage("study", "#study", { studyTab: tabName });
   setActiveStudyNav();
   setStudyTab(tabName);
-  history.replaceState(null, "", "#study");
   loadStreams();
 }
 
@@ -11046,10 +11117,15 @@ async function openCourse(courseKey, viewName = "lessons") {
   renderCourseData([]);
   courseStreamList.replaceChildren();
   detailNextStream.textContent = "загрузка";
-  showPage("course");
+  const routeHash = `#course-${courseKey}`;
+  const previousEntry = history.state?.tutorRoute;
+  const savedScroll = restoringRoute && previousEntry?.hash === routeHash
+    ? getRouteScrollPosition(previousEntry.id)
+    : 0;
+  showPage("course", routeHash, { courseView: viewName });
+  const initialScroll = window.scrollY;
   setActiveStudyNav();
   setCourseView(viewName);
-  history.replaceState(null, "", `#course-${courseKey}`);
 
   let result;
   try {
@@ -11067,6 +11143,11 @@ async function openCourse(courseKey, viewName = "lessons") {
   }
 
   if (!result) {
+    if (!Object.hasOwn(courseData, courseKey) && !findCourseCard(courseKey) && !getAccountCourse(courseKey)) {
+      openHome({ replace: true });
+      showRouteNotice("Курс по этой ссылке недоступен. Открыта главная страница.");
+      return;
+    }
     setCourseLoadStatus("Этот курс недоступен.");
     return;
   }
@@ -11102,6 +11183,9 @@ async function openCourse(courseKey, viewName = "lessons") {
   }
 
   setCourseLoadStatus("");
+  if (savedScroll > initialScroll && window.scrollY === initialScroll) {
+    window.scrollTo({ top: savedScroll, behavior: "instant" });
+  }
   loadStreams(courseKey);
 }
 
@@ -11198,7 +11282,11 @@ async function submitSupportRequest(event) {
 
 tabs.forEach((tab) => {
   tab.addEventListener("click", () => {
-    setStudyTab(tab.dataset.tab || "owned");
+    const studyTab = tab.dataset.tab || "owned";
+    setStudyTab(studyTab);
+    if (activeRoute?.hash === "#study") {
+      updateRouteDetails({ studyTab });
+    }
   });
 });
 
@@ -11287,7 +11375,7 @@ openHomeControls.forEach((control) => {
 });
 
 sideLinks.forEach((link) => {
-  if (!link.dataset.openStudy && !link.dataset.openHome && !link.dataset.openMessages && !link.dataset.openLibrary && !link.dataset.openSupport && !link.dataset.openAccount && !link.dataset.openPoints) {
+  if (!link.matches("[data-open-study], [data-open-home], [data-open-messages], [data-open-library], [data-open-support], [data-open-account], [data-open-points]")) {
     link.addEventListener("click", () => {
       sideLinks.forEach((item) => item.classList.remove("is-active"));
       link.classList.add("is-active");
@@ -11329,7 +11417,11 @@ courseActionButtons.forEach((button) => {
 
 courseViewButtons.forEach((button) => {
   button.addEventListener("click", () => {
-    setCourseView(button.dataset.courseView || "lessons");
+    const courseView = button.dataset.courseView || "lessons";
+    setCourseView(courseView);
+    if (activeRoute?.hash.startsWith("#course-")) {
+      updateRouteDetails({ courseView });
+    }
   });
 });
 
@@ -12319,28 +12411,70 @@ if (messagesRefreshButton) {
   });
 }
 
-const initialCourse = location.hash.match(/^#course-(.+)$/)?.[1];
-const initialStaffPage = location.hash.match(/^#staff-(.+)$/)?.[1];
+function restoreRoute() {
+  const hash = location.hash;
+  const saved = history.state?.tutorRoute;
+  if (activeRoute && hash === activeRoute.hash && saved?.id === activeRoute.id) {
+    return;
+  }
 
-if (hasAuthenticatedStaff(currentStaff)) {
-  enterStaffMode(currentStaff, initialStaffPage || "messages");
-} else if (initialCourse) {
-  openCourse(initialCourse);
-} else if (location.hash === "#study") {
-  openStudy();
-} else if (location.hash === "#library") {
-  openLibrary();
-} else if (location.hash === "#support") {
-  openSupport();
-} else if (location.hash === "#messages") {
-  openMessages();
-} else if (location.hash === "#points") {
-  openPoints();
-} else if (location.hash === "#account") {
-  openAccount();
-} else {
-  openHome();
+  restoringRoute = true;
+  try {
+    const staffPage = hash.match(/^#staff-(.+)$/)?.[1];
+    if (hasAuthenticatedStaff()) {
+      const requestedPage = staffPage || ({ "#account": "account", "#points": "points" })[hash] || "messages";
+      if (isStaffMode()) {
+        openStaffPage(requestedPage);
+      } else {
+        enterStaffMode(currentStaff, requestedPage);
+      }
+    } else if (staffPage) {
+      openAccount();
+      setAuthMode("staff");
+      showRouteNotice("Войдите в аккаунт сотрудника, чтобы открыть этот раздел.");
+    } else if (hash.startsWith("#course-") && hash.length > "#course-".length) {
+      openCourse(hash.slice("#course-".length), saved?.courseView);
+    } else {
+      switch (hash) {
+        case "#study":
+          openStudy(saved?.studyTab);
+          break;
+        case "#library":
+          openLibrary();
+          break;
+        case "#support":
+          openSupport();
+          break;
+        case "#messages":
+          openMessages();
+          break;
+        case "#points":
+          openPoints();
+          break;
+        case "#account":
+          openAccount();
+          break;
+        default:
+          openHome();
+          if (hash && hash !== "#home") {
+            showRouteNotice("Раздел по этой ссылке не найден. Открыта главная страница.");
+          }
+      }
+    }
+  } finally {
+    restoringRoute = false;
+  }
 }
+
+history.scrollRestoration = "manual";
+window.addEventListener("pagehide", () => {
+  if (activeRoute) {
+    saveRouteScrollPosition(activeRoute.id);
+  }
+});
+window.addEventListener("popstate", restoreRoute);
+window.addEventListener("hashchange", restoreRoute);
+restoreRoute();
 
 if (hasAuthenticatedAccount(currentAccount)) {
   applyAccountToUi(currentAccount);
@@ -12365,62 +12499,3 @@ if (!streamsLoaded) {
 
 startStreamStatusRefresh();
 startLibrarySpeechRotation();
-
-window.addEventListener("hashchange", () => {
-  const staffPageFromHash = location.hash.match(/^#staff-(.+)$/)?.[1];
-
-  if (staffPageFromHash) {
-    if (hasAuthenticatedStaff()) {
-      openStaffPage(staffPageFromHash);
-    } else {
-      openAccount();
-    }
-    return;
-  }
-
-  if (isStaffMode()) {
-    openStaffPage("messages");
-    return;
-  }
-
-  const courseFromHash = location.hash.match(/^#course-(.+)$/)?.[1];
-
-  if (courseFromHash) {
-    openCourse(courseFromHash);
-    return;
-  }
-
-  if (location.hash === "#study") {
-    openStudy();
-    return;
-  }
-
-  if (location.hash === "#library") {
-    openLibrary();
-    return;
-  }
-
-  if (location.hash === "#support") {
-    openSupport();
-    return;
-  }
-
-  if (location.hash === "#messages") {
-    openMessages();
-    return;
-  }
-
-  if (location.hash === "#points") {
-    openPoints();
-    return;
-  }
-
-  if (location.hash === "#account") {
-    openAccount();
-    return;
-  }
-
-  if (location.hash === "#home" || location.hash === "") {
-    openHome();
-  }
-});
