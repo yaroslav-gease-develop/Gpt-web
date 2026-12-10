@@ -13,16 +13,20 @@ const rootDir = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(rootDir, ".env") });
 
 const port = Number(process.env.PORT || 8765);
-const databaseUrl = process.env.DATABASE_URL || "";
-const shouldUseSsl = /sslmode=require|neon\.tech/i.test(databaseUrl) || process.env.NODE_ENV === "production";
+const seedDemo = process.argv[2] === "--seed-demo";
+const isProduction = process.env.NODE_ENV === "production";
+const databaseUrl = (seedDemo ? process.env.DEMO_DATABASE_URL : process.env.DATABASE_URL) || "";
+const shouldUseSsl = /sslmode=require|neon\.tech/i.test(databaseUrl) || isProduction;
 const pool = databaseUrl
   ? new Pool({
       connectionString: databaseUrl,
       max: Number(process.env.PG_POOL_SIZE || 5),
+      connectionTimeoutMillis: 5000,
       ssl: shouldUseSsl ? { rejectUnauthorized: false } : undefined,
     })
   : null;
-let databaseBootstrapError = null;
+let databaseBootstrapFailed = false;
+pool?.on("error", (error) => console.error("Idle database connection failed:", error));
 
 const app = express();
 
@@ -300,26 +304,30 @@ async function requireAdmin(request) {
   return staff;
 }
 
-async function runSchemaAndSeed() {
-  if (!pool) {
-    console.warn("DATABASE_URL is empty. Static files will work, API routes will return 503.");
-    return;
+async function migrateDatabase() {
+  const client = await requireDatabase().connect();
+  try {
+    await client.query("BEGIN");
+    await runSchemaMigrations(client);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
   }
-
-  if (String(process.env.AUTO_MIGRATE || "true").toLowerCase() === "false") {
-    console.log("AUTO_MIGRATE=false, skipping database schema and seed step.");
-    return;
-  }
-
-  const schemaPath = path.join(rootDir, "database", "neon-schema.sql");
-  const schema = await fs.readFile(schemaPath, "utf8");
-  await dbQuery(schema);
-  await runRuntimeMigrations();
-  await seedDatabase();
 }
 
-async function runRuntimeMigrations() {
-  await dbQuery(`
+async function runSchemaMigrations(client) {
+  const schema = await fs.readFile(path.join(rootDir, "database", "neon-schema.sql"), "utf8");
+  // Serialize schema changes when instances start against the same database.
+  await client.query("SELECT pg_advisory_xact_lock(50729, 1)");
+  await client.query(schema);
+  await runRuntimeMigrations(client);
+}
+
+async function runRuntimeMigrations(client) {
+  await client.query(`
     ALTER TABLE chats ALTER COLUMN student_id DROP NOT NULL;
     ALTER TABLE chats ADD COLUMN IF NOT EXISTS admin_id INTEGER REFERENCES admin_accounts(id) ON DELETE SET NULL;
     ALTER TABLE chats ADD COLUMN IF NOT EXISTS chat_type TEXT NOT NULL DEFAULT 'Legacy';
@@ -551,6 +559,24 @@ async function seedDatabase() {
 
   try {
     await client.query("BEGIN");
+    await runSchemaMigrations(client);
+    const { rows: [state] } = await client.query(`
+      SELECT EXISTS (
+        SELECT 1 FROM courses UNION ALL
+        SELECT 1 FROM students UNION ALL
+        SELECT 1 FROM admin_accounts UNION ALL
+        SELECT 1 FROM teachers UNION ALL
+        SELECT 1 FROM curators UNION ALL
+        SELECT 1 FROM parents UNION ALL
+        SELECT 1 FROM shop_items UNION ALL
+        SELECT 1 FROM profile_badges UNION ALL
+        SELECT 1 FROM course_applications UNION ALL
+        SELECT 1 FROM support_requests
+      ) AS occupied
+    `);
+    if (state.occupied) {
+      throw new Error("Demo fixtures require an empty database. Use a fresh, isolated test or demo database.");
+    }
 
     const teachers = [
       [1, "Ярослав", "Иванов", "+7 900 100-10-10", "teacher@example.com", "https://t.me/teacher_math", 4.9],
@@ -2064,18 +2090,21 @@ async function getStudentNotifications(studentId) {
 app.get(
   "/api/health",
   asyncRoute(async (_request, response) => {
-    if (!pool) {
-      response.json({ ok: true, source: "node", database: "missing", message: "Set DATABASE_URL to enable API data." });
+    if (!pool || databaseBootstrapFailed) {
+      response.status(503).json({ ok: false });
       return;
     }
 
-    await dbQuery("SELECT 1");
-    response.json({
-      ok: !databaseBootstrapError,
-      source: "node",
-      database: "postgres",
-      bootstrapError: databaseBootstrapError,
-    });
+    try {
+      // Check the application schema as well as connectivity, including with AUTO_MIGRATE=false.
+      await pool.query({ text: "SELECT id FROM courses LIMIT 0", query_timeout: 5000 });
+    } catch (error) {
+      console.error("Database readiness check failed:", error);
+      response.status(503).json({ ok: false });
+      return;
+    }
+
+    response.json({ ok: true, source: "node", database: "postgres" });
   }),
 );
 
@@ -7944,21 +7973,45 @@ app.use((error, _request, response, _next) => {
   });
 });
 
-runSchemaAndSeed()
-  .catch((error) => {
-    databaseBootstrapError = error.message || "Database bootstrap failed.";
-    console.error("Database bootstrap failed. The web service will still start; check /api/health and Render environment variables.", error);
-
+async function startServer() {
+  try {
+    requireDatabase();
+    if (String(process.env.AUTO_MIGRATE || "true").toLowerCase() !== "false") {
+      await migrateDatabase();
+    }
+  } catch (error) {
+    databaseBootstrapFailed = true;
+    console.error("Database bootstrap failed:", error);
     if (String(process.env.STRICT_DB_STARTUP || "false").toLowerCase() === "true") {
+      await pool?.end();
       throw error;
     }
-  })
-  .then(() => {
-    app.listen(port, "0.0.0.0", () => {
-      console.log(`Yaroslav Tutor Academy is running on port ${port}`);
-    });
-  })
-  .catch((error) => {
-    console.error("Startup failed:", error);
-    process.exitCode = 1;
+  }
+
+  const server = app.listen(port, "0.0.0.0", () => {
+    console.log(`Yaroslav Tutor Academy is running on port ${server.address().port}`);
   });
+}
+
+async function writeDemoFixtures() {
+  try {
+    if (isProduction || !databaseUrl || databaseUrl === process.env.DATABASE_URL) {
+      throw new Error("Demo fixtures require a separate DEMO_DATABASE_URL outside production.");
+    }
+    await seedDatabase();
+    console.log("Demo fixtures created.");
+  } finally {
+    await pool?.end();
+  }
+}
+
+try {
+  if (seedDemo) {
+    await writeDemoFixtures();
+  } else {
+    await startServer();
+  }
+} catch (error) {
+  console.error("Startup failed:", error);
+  process.exitCode = 1;
+}
