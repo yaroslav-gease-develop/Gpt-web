@@ -414,7 +414,7 @@ const openSupportControls = document.querySelectorAll("[data-open-support]");
 const openAccountControls = document.querySelectorAll("[data-open-account]");
 const openPointsControls = document.querySelectorAll("[data-open-points]");
 const openMessagesControls = document.querySelectorAll("[data-open-messages]");
-const courseCards = document.querySelectorAll("[data-course]");
+const homeCourseButtons = document.querySelectorAll(".home-course-list button[data-course]");
 const studyCourseCards = document.querySelectorAll("#course-grid [data-course]");
 const courseGrid = document.querySelector("#course-grid");
 const courseActionButtons = document.querySelectorAll("[data-course-action]");
@@ -430,6 +430,11 @@ const detailIcon = document.querySelector("#detail-icon");
 const detailTitle = document.querySelector("#detail-title");
 const detailDescription = document.querySelector("#detail-description");
 const detailLessons = document.querySelector("#detail-lessons");
+const studyTitle = document.querySelector("#study-title");
+const studyDescription = document.querySelector("#study-description");
+const coursePreviewAccess = document.querySelector("#course-preview-access");
+const courseSignIn = document.querySelector("#course-sign-in");
+const returnToCourse = document.querySelector("#return-to-course");
 const detailProgressText = document.querySelector("#detail-progress-text");
 const breadcrumbCourse = document.querySelector("#breadcrumb-course");
 const coursePage = document.querySelector("[data-page='course']");
@@ -937,7 +942,12 @@ function updateCourseCardLessonCount(card, count) {
   const lessonCount = Number(count) || getFallbackLessonCount(card.dataset.course);
 
   if (lessonButton) {
-    lessonButton.innerHTML = `<svg><use href="#icon-play" /></svg>${lessonCount} ${getLessonWord(lessonCount)}`;
+    const isOwned = card.dataset.owned === "true";
+    const title = card.querySelector("h2").textContent;
+    lessonButton.innerHTML = isOwned
+      ? `<svg><use href="#icon-play" /></svg>${lessonCount} ${getLessonWord(lessonCount)}`
+      : '<svg><use href="#icon-play" /></svg>Открыть пробный урок';
+    lessonButton.setAttribute("aria-label", isOwned ? `Уроки курса «${title}»` : `Открыть пробный урок курса «${title}»`);
   }
 
   document.querySelectorAll(`.home-course-list [data-course="${card.dataset.course}"] small`).forEach((label) => {
@@ -1110,7 +1120,9 @@ function openMessages() {
   loadMessages(currentConversationId, { markRead: true });
 }
 
-function openAccount() {
+function openAccount(returnCourseKey = "") {
+  returnToCourse.dataset.courseKey = returnCourseKey;
+  returnToCourse.classList.toggle("is-hidden", !returnCourseKey);
   if (isStaffMode()) {
     openStaffPage("account");
     return;
@@ -1632,7 +1644,7 @@ function ensureOwnedBadge(card, isOwned, isPreview = false) {
   if (isPreview && !previewBadge) {
     previewBadge = document.createElement("span");
     previewBadge.className = "course-badge course-badge--preview";
-    previewBadge.textContent = "1 урок открыт";
+    previewBadge.textContent = "Пробный доступ";
     card.prepend(previewBadge);
   }
 
@@ -1665,14 +1677,10 @@ function applyAccountToCourseCards(account = latestAccount) {
 
     card.dataset.owned = isOwned ? "true" : "false";
     card.classList.toggle("course-card--locked", !isOwned);
-    card.setAttribute(
-      "aria-label",
-      isOwned || isPreview ? `Открыть курс ${courseData[courseKey]?.title || courseKey}` : `Курс ${courseData[courseKey]?.title || courseKey} не куплен`,
-    );
     card.querySelectorAll(".course-actions button").forEach((button) => {
       const isLessonsButton = button.dataset.courseAction === "lessons";
       button.disabled = !isOwned && !isLessonsButton;
-      button.title = isOwned ? "" : hasSession ? "Открыт первый урок, остальные после покупки курса" : "До входа открыт первый урок курса";
+      button.title = isOwned || isLessonsButton ? "" : "Материал доступен после получения доступа к курсу";
     });
     ensureOwnedBadge(card, isOwned, isPreview);
     updateCourseCardLessonCount(card, lessonCount);
@@ -1680,7 +1688,7 @@ function applyAccountToCourseCards(account = latestAccount) {
     if (!accountCourse) {
       if (isPreview) {
         const percent = lessonCount > 0 ? Math.round(100 / lessonCount) : 0;
-        card.querySelector(".progress-text").textContent = `1 из ${lessonCount} ${getLessonGenitiveWord(lessonCount)} открыт`;
+        card.querySelector(".progress-text").textContent = "Первый опубликованный урок бесплатный";
         card.querySelector(".progress-track span").style.width = `${percent}%`;
         card.querySelector(".progress-percent").textContent = hasSession ? "превью" : "гость";
       } else {
@@ -9946,7 +9954,7 @@ function applyLessonAccessRules(lessons, courseAccess = null) {
 function renderLessonRow(lesson) {
   const lessonStatus = getLessonLearningStatus(lesson);
   const meta = lesson.isPreviewLocked
-    ? { label: "После входа", className: "status-soon", icon: "#icon-lock" }
+    ? { label: "Нужен доступ к курсу", className: "status-soon", icon: "#icon-lock" }
     : statusMeta[lessonStatus] || statusMeta.Open;
   const isAnnouncementOnly = lessonStatus === "Announcement" && !lesson.videoUrl;
   const numberClass = lessonStatus === "Done" ? "is-done" : isAnnouncementOnly ? "is-muted" : "";
@@ -9954,8 +9962,7 @@ function renderLessonRow(lesson) {
   const reviewButtons = [];
 
   if (lesson.isPreviewLocked) {
-    const lockedTitle =
-      lesson.previewLockReason === "purchase" ? "Этот урок откроется после покупки курса" : "Зарегистрируйтесь, чтобы открыть урок";
+    const lockedTitle = "Урок откроется после получения доступа к курсу";
 
     actionButtons.push(`
       <button type="button" disabled title="${escapeHtml(lockedTitle)}">
@@ -10014,7 +10021,7 @@ function renderLessonRow(lesson) {
     const latestGrade = renderLessonHomeworkGrade(lesson);
 
     if (lesson.homeworkAccessLocked) {
-      const homeworkTitle = hasAuthenticatedAccount() ? "Домашнее задание откроется после покупки курса" : "Зарегистрируйтесь, чтобы сдавать ДЗ";
+      const homeworkTitle = hasAuthenticatedAccount() ? "Домашнее задание откроется после покупки курса" : "Войдите и получите доступ к курсу, чтобы сдавать ДЗ";
       actionButtons.push(`
         <button class="button-yellow" type="button" disabled title="${escapeHtml(homeworkTitle)}">
           <svg><use href="#icon-upload" /></svg>ДЗ
@@ -10029,7 +10036,7 @@ function renderLessonRow(lesson) {
       `);
     } else {
       actionButtons.push(`
-        <button class="button-yellow" type="button" disabled title="Зарегистрируйтесь, чтобы сдавать ДЗ">
+        <button class="button-yellow" type="button" disabled title="Войдите и получите доступ к курсу, чтобы сдавать ДЗ">
           <svg><use href="#icon-upload" /></svg>ДЗ
         </button>
       `);
@@ -10835,8 +10842,13 @@ async function loadNotesLibrary() {
   renderNotesLibrary();
 }
 
-function openStudy(tabName = "owned") {
+function openStudy(tabName = "owned", { chooseTrial = false, focusHeading = false } = {}) {
+  studyTitle.textContent = chooseTrial ? "Пробные уроки" : "Учёба";
+  studyDescription.textContent = chooseTrial
+    ? "Выберите курс и нажмите «Открыть пробный урок». Первый опубликованный урок бесплатный."
+    : "Курсы, уроки, домашки, конспекты и трансляции";
   showPage("study");
+  if (chooseTrial || focusHeading) studyTitle.focus({ preventScroll: true });
   setActiveStudyNav();
   setStudyTab(tabName);
   history.replaceState(null, "", "#study");
@@ -10875,7 +10887,10 @@ function showLockedCourseNotice(courseKey) {
   }
 }
 
-async function openCourse(courseKey, viewName = "lessons") {
+let courseRequestId = 0;
+
+async function openCourse(courseKey, viewName = "lessons", { focusHeading = false, openPreview = false } = {}) {
+  const requestId = ++courseRequestId;
   courseKey = normalizeCourseKey(courseKey);
   currentCourseKey = courseKey;
   currentCourseView = viewName;
@@ -10887,6 +10902,8 @@ async function openCourse(courseKey, viewName = "lessons") {
   const hasFullCourseAccess = Boolean(accountCourse?.isOwned);
   const isPreviewAccess = !hasFullCourseAccess;
   currentCourseAccess = accountCourse || null;
+  coursePreviewAccess.classList.toggle("is-hidden", hasFullCourseAccess);
+  courseSignIn.classList.toggle("is-hidden", !isGuest);
 
   coursePage?.setAttribute("data-course-theme", themeKey);
   detailTitle.textContent = course.title;
@@ -10894,7 +10911,7 @@ async function openCourse(courseKey, viewName = "lessons") {
   detailLessons.textContent = isPreviewAccess ? `1 из ${fallbackLessonCount} ${getLessonGenitiveWord(fallbackLessonCount)} открыт` : course.lessonsText;
   detailProgressText.textContent = isPreviewAccess
     ? isGuest
-      ? "Остальные уроки откроются после регистрации"
+      ? "Для остальных уроков войдите и получите доступ к курсу"
       : "Остальные уроки откроются после покупки курса"
     : course.progressText;
   breadcrumbCourse.textContent = course.breadcrumb;
@@ -10906,9 +10923,13 @@ async function openCourse(courseKey, viewName = "lessons") {
   donut.style.setProperty("--value", String(isPreviewAccess ? guestPercent : course.donut));
   donut.querySelector("span").textContent = isPreviewAccess ? `${guestPercent}%` : `${course.donut}%`;
 
-  renderCourseData(getFallbackLessons(courseKey), { ...(accountCourse || {}), isOwned: hasFullCourseAccess });
+  renderCourseData(openPreview ? [] : getFallbackLessons(courseKey), { ...(accountCourse || {}), isOwned: hasFullCourseAccess });
+  if (openPreview) {
+    lessonList.innerHTML = '<p class="resource-empty">Загружаем пробный урок…</p>';
+  }
   renderStreamCards(courseStreamList, getFallbackStreams(courseKey));
   showPage("course");
+  if (focusHeading) detailTitle.focus({ preventScroll: true });
   setActiveStudyNav();
   setCourseView(viewName);
   applyCourseDetailProgress(courseKey, getAccountCourse(courseKey));
@@ -10917,15 +10938,29 @@ async function openCourse(courseKey, viewName = "lessons") {
 
   try {
     const result = await loadLessonsFromApi(courseKey);
-    if (currentCourseKey === courseKey && result.lessons.length > 0) {
+    if (requestId !== courseRequestId) return;
+    if (openPreview && !result.lessons.length) {
+      lessonList.innerHTML = '<p class="resource-empty">Пробный урок пока не опубликован. Выберите другой курс в каталоге.</p>';
+    }
+    if (result.lessons.length > 0) {
       renderCourseData(result.lessons, result.course);
+      if (openPreview) {
+        const firstLessonTitle = lessonList.querySelector(".lesson-copy h3");
+        if (firstLessonTitle) {
+          firstLessonTitle.textContent = `Пробный урок · ${firstLessonTitle.textContent}`;
+          if (document.activeElement === detailTitle && !coursePage.classList.contains("is-hidden")) {
+            firstLessonTitle.tabIndex = -1;
+            firstLessonTitle.focus();
+          }
+        }
+      }
       if (!hasAuthenticatedAccount() || result.course?.isOwned === false) {
         const lessonCount = result.course?.lessonsTotal || result.lessons.length;
         const previewPercent = lessonCount > 0 ? Math.round(100 / lessonCount) : 0;
         detailLessons.textContent = `1 из ${lessonCount} ${getLessonGenitiveWord(lessonCount)} открыт`;
         detailProgressText.textContent = hasAuthenticatedAccount()
           ? "Остальные уроки и ДЗ откроются после покупки курса"
-          : "Зарегистрируйтесь, чтобы открыть остальные уроки и сдавать ДЗ";
+          : "Для остальных уроков и ДЗ войдите и получите доступ к курсу";
         donut.style.setProperty("--value", String(previewPercent));
         donut.querySelector("span").textContent = `${previewPercent}%`;
       } else if (result.course?.isOwned) {
@@ -10943,6 +10978,12 @@ async function openCourse(courseKey, viewName = "lessons") {
       setCourseView(currentCourseView);
     }
   } catch (error) {
+    if (requestId !== courseRequestId) return;
+    if (openPreview) {
+      lessonList.innerHTML = '<div class="resource-empty"><p>Пробный урок не загрузился.</p><button class="home-summary__ghost" type="button">Повторить загрузку</button></div>';
+      lessonList.querySelector("button").addEventListener("click", () => openCourse(courseKey, "lessons", { focusHeading: true, openPreview: true }));
+      return;
+    }
     console.info("Уроки показаны из локального демо-набора. Проверьте работу API-сервера и базы данных.", error);
   }
 }
@@ -11067,7 +11108,10 @@ setAccountTab(currentAccountTab);
 openStudyControls.forEach((control) => {
   control.addEventListener("click", (event) => {
     event.preventDefault();
-    openStudy(control.dataset.studyTab || "owned");
+    openStudy(control.dataset.studyTab || "owned", {
+      chooseTrial: control.hasAttribute("data-choose-trial"),
+      focusHeading: control.hasAttribute("data-focus-study"),
+    });
   });
 });
 
@@ -11137,36 +11181,30 @@ sideLinks.forEach((link) => {
   }
 });
 
-courseCards.forEach((card) => {
-  const courseKey = card.dataset.course;
-
-  card.addEventListener("click", (event) => {
-    if (event.target.closest(".course-actions")) {
-      return;
-    }
-
-    openCourse(courseKey);
-  });
-
-  card.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      openCourse(courseKey);
-    }
-  });
+homeCourseButtons.forEach((button) => {
+  button.addEventListener("click", () => openCourse(button.dataset.course, "lessons", { focusHeading: true }));
 });
 
 courseActionButtons.forEach((button) => {
-  button.addEventListener("click", (event) => {
-    event.stopPropagation();
+  button.addEventListener("click", () => {
     const card = button.closest("[data-course]");
-    const courseKey = card?.dataset.course;
-    const viewName = button.dataset.courseAction || "lessons";
-
-    if (courseKey) {
-      openCourse(courseKey, viewName);
-    }
+    const viewName = button.dataset.courseAction;
+    openCourse(card.dataset.course, viewName, {
+      focusHeading: true,
+      openPreview: viewName === "lessons" && card.dataset.owned !== "true",
+    });
   });
+});
+
+courseSignIn.addEventListener("click", () => {
+  openAccount(currentCourseKey);
+  setAuthMode("student");
+  loginForm?.querySelector("input")?.focus({ preventScroll: true });
+});
+
+returnToCourse.addEventListener("click", () => {
+  const courseKey = returnToCourse.dataset.courseKey;
+  openCourse(courseKey, "lessons", { focusHeading: true, openPreview: !getAccountCourse(courseKey)?.isOwned });
 });
 
 courseViewButtons.forEach((button) => {
