@@ -28,6 +28,8 @@ def respond_to_api(route):
         route.fulfill(json=STAFF)
     elif path.endswith("/api/account"):
         route.fulfill(json=STUDENT)
+    elif path == "/api/courses/no-such-course/lessons":
+        route.fulfill(status=404, json={})
     else:
         route.fulfill(json={"items": [], "lessons": []})
 
@@ -167,6 +169,25 @@ class NavigationHistory(unittest.TestCase):
                 expect(guest).to_have_url(f"{SITE}/#account")
                 expect(guest.locator("[data-route-notice]")).to_contain_text("Войдите")
                 expect(guest.locator("[data-page]:visible")).to_have_attribute("data-page", "account")
+
+    def test_course_restores_tab_and_scroll_after_loading(self):
+        for width in (390, 1440):
+            with self.subTest(width=width):
+                page = self.open_site(width, "#course-math")
+                notes = page.locator('[data-course-view="notes"]')
+                panel = page.locator('[data-course-panel="notes"]')
+                notes.click()
+                page.add_style_tag(content='[data-course-panel="notes"] { min-height: 1500px; }')
+                expect(panel).to_be_visible()
+                page.evaluate("window.scrollTo({top: 640, behavior: 'instant'})")
+                self.assertEqual(page.evaluate("window.scrollY"), 640)
+                page.locator(".side-nav [data-open-library]").evaluate("(button) => button.click()")
+                expect(page).to_have_url(f"{SITE}/#library")
+                page.go_back()
+                expect(page).to_have_url(f"{SITE}/#course-math")
+                expect(notes).to_have_attribute("aria-selected", "true")
+                expect(panel).to_be_visible()
+                page.wait_for_function("window.scrollY === 640")
 
     def test_scroll_restores_previous_entry(self):
         page = self.open_site(1440)

@@ -21950,7 +21950,7 @@ body:has(.admin-add-details[open]) .admin-directory::after {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   }
 
-  .course-section-tabs,
+  .course-section-tabs:not([hidden]),
   .account-tabs,
   .shop-section-tabs,
   .conversation-filters,

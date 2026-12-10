@@ -1113,7 +1113,9 @@
                 <span id="breadcrumb-course">ЕГЭ Математика</span>
               </nav>
 
-              <header class="course-hero">
+              <div id="course-load-status" class="resource-empty" role="status" hidden></div>
+
+              <header class="course-hero" data-course-content>
                 <div class="course-illustration illustration-math course-hero__icon" id="detail-icon" aria-hidden="true">
                   <svg class="course-illustration__icon"><use href="#course-math" /></svg>
                 </div>
@@ -1123,7 +1125,7 @@
                 </div>
               </header>
 
-              <section class="stats-strip" aria-label="Статистика курса">
+              <section class="stats-strip" data-course-content aria-label="Статистика курса">
                 <article>
                   <svg class="blue"><use href="#icon-book" /></svg>
                   <div>
@@ -1147,12 +1149,12 @@
                 </article>
               </section>
 
-              <div class="lessons-heading">
+              <div class="lessons-heading" data-course-content>
                 <h2>Списки курса</h2>
                 <button type="button">Сначала старые <svg><use href="#icon-sort" /></svg></button>
               </div>
 
-              <div class="course-section-tabs" role="tablist" aria-label="Разделы курса">
+              <div class="course-section-tabs" data-course-content role="tablist" aria-label="Разделы курса">
                 <button class="is-active" type="button" data-course-view="lessons" role="tab" aria-selected="true">
                   <svg><use href="#icon-play" /></svg>
                   Уроки
@@ -1233,7 +1235,7 @@
               <section class="resource-list is-hidden" id="course-stream-list" data-course-panel="streams" aria-label="Трансляции курса" aria-live="polite"></section>
             </div>
 
-            <aside class="right-column detail-aside">
+            <aside class="right-column detail-aside" data-course-content>
               <section class="panel course-progress-panel">
                 <h2>Курс</h2>
                 <div class="donut-row">
@@ -1292,7 +1294,7 @@
       </section>
     </div>
 
-    <script src="script.js?v=route-history-yar120"></script>
+    <script src="script.js?v=route-course-yar130"></script>
   </body>
 </html>
 
