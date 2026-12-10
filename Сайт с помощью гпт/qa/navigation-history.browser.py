@@ -180,5 +180,22 @@ class NavigationHistory(unittest.TestCase):
         self.assertEqual(page.evaluate("window.scrollY"), 400)
 
 
+    def test_scroll_restores_previous_entry_after_reload(self):
+        for width in (390, 1440):
+            with self.subTest(width=width):
+                page = self.open_site(width)
+                page.evaluate("window.scrollTo({top: 400, behavior: 'instant'})")
+                self.assertEqual(page.evaluate("window.scrollY"), 400)
+                nav = page.locator(".side-nav [data-open-library]")
+                nav.evaluate("(button) => button.focus({preventScroll: true})")
+                nav.press("Enter")
+                expect(page).to_have_url(f"{SITE}/#library")
+                page.reload(wait_until="domcontentloaded")
+                page.go_back()
+                expect(page).to_have_url(f"{SITE}/#home")
+                expect(page.locator('[data-page="home"]')).to_be_focused()
+                self.assertEqual(page.evaluate("window.scrollY"), 400)
+
+
 if __name__ == "__main__":
     unittest.main()
