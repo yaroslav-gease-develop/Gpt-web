@@ -526,6 +526,8 @@ const librarySpeechPhrases = [
 ];
 let currentAccount = readStoredAccount();
 let currentStaff = readStoredStaff();
+let accountRefresh = 0;
+let staffRefresh = 0;
 let currentAuthMode = hasAuthenticatedStaff(currentStaff) ? "staff" : "student";
 let latestAccount = null;
 let latestShop = null;
@@ -726,6 +728,7 @@ function saveStoredAccount(account) {
 
 function clearStoredAccount() {
   currentAccount = null;
+  showSessionNotice("student");
   clearAccountCookie();
   latestGlobalStreams = [];
   latestCourseStreams = [];
@@ -767,6 +770,8 @@ function saveStoredStaff(staff) {
 
 function clearStoredStaff() {
   currentStaff = null;
+  showSessionNotice("staff");
+  showSessionNotice("workspace");
 
   try {
     localStorage.removeItem("tutor-current-staff");
@@ -2847,42 +2852,69 @@ function setAuthStatus(message, type = "") {
   authStatus.className = `auth-status${type ? ` is-${type}` : ""}`;
 }
 
-async function loadAccount({ silent = false } = {}) {
+function showSessionNotice(mode, message = "") {
+  const notice = document.querySelector(`[data-session-notice="${mode}"]`);
+  if (!notice) {
+    return;
+  }
+  notice.hidden = !message;
+  notice.querySelector("[role='status']").textContent = message;
+}
+
+async function fetchSessionData(url) {
+  const response = await apiFetch(url, { cache: "no-store", signal: AbortSignal.timeout(10000) });
+  if (!response.ok) {
+    throw response;
+  }
+  return response.json();
+}
+
+function sessionLoadMessage(error) {
+  if (error.status === 403) {
+    return "Сервер отказал в доступе к данным.";
+  }
+  if (error.name === "TimeoutError") {
+    return "Сервер отвечает слишком долго.";
+  }
+  if (error.name === "SyntaxError") {
+    return "Сервер вернул некорректные данные.";
+  }
+  return error.status ? "Не удалось обновить данные кабинета." : "Не удалось связаться с сервером.";
+}
+
+async function loadAccount() {
   if (!hasAuthenticatedAccount()) {
     applyGuestUi();
     return null;
   }
 
-  if (!silent && accountProgressSummary) {
-    accountProgressSummary.textContent = "Загружаю данные из базы...";
-  }
+  const session = currentAccount;
+  const request = ++accountRefresh;
+  const isCurrent = () => currentAccount === session && request === accountRefresh;
 
   try {
-    const response = await apiFetch("/api/account", { cache: "no-store" });
-    const account = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      throw new Error(account.message || account.error || "Не удалось загрузить аккаунт");
+    const account = await fetchSessionData("/api/account");
+    if (!isCurrent()) {
+      return null;
     }
-
+    if (!hasAuthenticatedAccount(account) ||
+        Number(account.student.studentId) !== Number(session.student.studentId)) {
+      throw new SyntaxError();
+    }
     saveStoredAccount(account);
+    showSessionNotice("student");
     applyAccountToUi(account);
     return account;
   } catch (error) {
-    clearStoredAccount();
-    applyGuestUi("Сессия истекла. Войдите заново, чтобы увидеть личный прогресс.");
-
-    if (!silent) {
-      if (accountProgressSummary) {
-        accountProgressSummary.textContent = "Войдите заново, чтобы загрузить прогресс.";
-      }
-
-      if (accountCourseProgressList) {
-        accountCourseProgressList.innerHTML = `<div class="resource-empty">Не удалось загрузить аккаунт. Проверьте вход и работу API-сервера.</div>`;
-      }
+    if (!isCurrent()) {
+      return null;
     }
-
-    console.info("Аккаунт не загрузился.", error);
+    if (error.status === 401) {
+      clearStoredAccount();
+      applyGuestUi("Сессия истекла. Войдите заново, чтобы увидеть личный прогресс.");
+    } else {
+      showSessionNotice("student", `Кабинет ученика. ${sessionLoadMessage(error)} Отображаемые данные могут быть устаревшими.`);
+    }
     return null;
   }
 }
@@ -2946,6 +2978,7 @@ async function submitAuthForm(event, endpoint, pendingText, successText) {
     shopActions.student = null;
     shopPreviewCodes.student = "";
     saveStoredAccount(account);
+    showSessionNotice("student");
     setAuthMode("student");
     applyAccountToUi(account);
     form.reset();
@@ -3343,33 +3376,30 @@ async function loadStaffWorkspace({ silent = false } = {}) {
   }
 
   try {
-    const response = await apiFetch("/api/staff/workspace", { cache: "no-store" });
-    const payload = await response.json().catch(() => ({}));
-
+    const payload = await fetchSessionData("/api/staff/workspace");
     if (!isCurrent()) {
       return null;
     }
-
-    if (!response.ok) {
-      if (response.status === 401) {
-        clearStoredStaff();
-        updateStaffSessionUi(null);
-        exitStaffMode();
-      }
-
-      throw new Error(payload.message || payload.error || "Рабочий кабинет не загрузился");
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new SyntaxError();
     }
-
     latestStaffWorkspace = payload;
+    showSessionNotice("workspace");
     setStaffWorkspaceStatus("", "");
     updateStaffWorkspaceHeader(currentStaffPage);
     renderGlobalNotifications();
     renderStaffPage(currentStaffPage);
     return payload;
   } catch (error) {
-    if (isCurrent()) {
-      staffShopLoadError = error.message || "Не удалось загрузить данные команды.";
+    if (!isCurrent()) {
+      return null;
+    }
+    if (error.status === 401) {
+      expireStaffSession();
+    } else {
+      staffShopLoadError = sessionLoadMessage(error);
       setStaffWorkspaceStatus(staffShopLoadError, "error");
+      showSessionNotice("workspace", `Кабинет команды. ${staffShopLoadError} Отображаемые данные могут быть устаревшими.`);
       if (currentStaffPage === "points") {
         renderStaffPage("points");
       }
@@ -7312,6 +7342,8 @@ async function submitStaffLogin(event) {
     }
 
     saveStoredStaff(staff);
+    showSessionNotice("staff");
+    showSessionNotice("workspace");
     setAuthMode("staff");
     updateStaffSessionUi(staff);
     form.reset();
@@ -7328,34 +7360,50 @@ async function submitStaffLogin(event) {
   }
 }
 
+function expireStaffSession() {
+  clearStoredStaff();
+  updateStaffSessionUi(null);
+  if (isStaffMode()) {
+    exitStaffMode();
+  }
+  setStaffAuthStatus("Сессия команды истекла. Войдите заново.", "error");
+}
+
 async function loadStaffMe() {
   if (!hasAuthenticatedStaff()) {
     updateStaffSessionUi(null);
     return null;
   }
 
+  const session = currentStaff;
+  const request = ++staffRefresh;
+  const isCurrent = () => currentStaff === session && request === staffRefresh;
+
   try {
-    const response = await apiFetch("/api/staff/me", { cache: "no-store" });
-    const staff = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      throw new Error(staff.message || staff.error || "Сессия команды истекла");
+    const staff = await fetchSessionData("/api/staff/me");
+    if (!isCurrent()) {
+      return null;
     }
-
-    const roleChanged = getStaffProfile().role !== getStaffProfile(staff).role;
+    if (!hasAuthenticatedStaff(staff) || Number(staff.staff.staffId) !== Number(session.staff.staffId)) {
+      throw new SyntaxError();
+    }
+    const roleChanged = getStaffProfile(session).role !== getStaffProfile(staff).role;
     saveStoredStaff(staff);
+    showSessionNotice("staff");
     updateStaffSessionUi(staff);
     if (roleChanged || !isStaffMode()) {
       enterStaffMode(staff, "", { replace: true });
     }
     return staff;
   } catch (error) {
-    clearStoredStaff();
-    updateStaffSessionUi(null);
-    if (document.querySelector(".app")?.classList.contains("is-staff-mode")) {
-      exitStaffMode();
+    if (!isCurrent()) {
+      return null;
     }
-    setStaffAuthStatus("Войдите в команду заново.", "error");
+    if (error.status === 401) {
+      expireStaffSession();
+    } else {
+      showSessionNotice("staff", `Кабинет команды. ${sessionLoadMessage(error)} Отображаемые данные могут быть устаревшими.`);
+    }
     return null;
   }
 }
@@ -10606,7 +10654,7 @@ async function submitHomeworkLink(lessonKey, form) {
 
     renderCourseData(currentLessons);
     setCourseView(currentCourseView);
-    await loadAccount({ silent: true });
+    await loadAccount();
     openHomeworkModal(getLessonKey(lesson));
     setHomeworkSubmitStatus("Ссылка сохранена. ДЗ отправлено на проверку.", "success");
   } catch (error) {
@@ -10703,7 +10751,7 @@ async function submitCorrectionLink(lessonKey, form) {
     lesson.isCompleted = false;
 
     renderCourseData(currentLessons);
-    await loadAccount({ silent: true });
+    await loadAccount();
     openHomeworkModal(getLessonKey(lesson));
     setCorrectionSubmitStatus("Работа над ошибками отправлена на проверку.", "success");
   } catch (error) {
@@ -10782,7 +10830,7 @@ async function submitReviewHomeworkLink(lessonKey, form) {
     lesson.isCompleted = false;
 
     renderCourseData(currentLessons);
-    await loadAccount({ silent: true });
+    await loadAccount();
     openHomeworkModal(getLessonKey(lesson));
     setReviewHomeworkSubmitStatus("ДЗ V.2.0 отправлено на проверку.", "success");
   } catch (error) {
@@ -11611,6 +11659,19 @@ if (shopItemsList) {
   });
 }
 
+const sessionRefreshActions = { student: loadAccount, staff: loadStaffMe, workspace: loadStaffWorkspace };
+document.querySelectorAll("[data-session-notice]").forEach((notice) => {
+  const button = notice.querySelector("button");
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      await sessionRefreshActions[notice.dataset.sessionNotice]();
+    } finally {
+      button.disabled = false;
+    }
+  });
+});
+
 authModeButtons.forEach((button) => {
   button.addEventListener("click", () => {
     setAuthMode(button.dataset.authMode);
@@ -11950,6 +12011,7 @@ document.addEventListener("submit", (event) => {
       status.className = "staff-form-status is-pending";
     }
 
+    const authToken = getCurrentAuthToken();
     apiFetch("/api/account/status", {
       method: "POST",
       headers: {
@@ -11961,6 +12023,9 @@ document.addEventListener("submit", (event) => {
         const account = await response.json().catch(() => ({}));
         if (!response.ok) {
           throw new Error(account.message || account.error || "Статус не сохранен.");
+        }
+        if (!authToken || authToken !== getCurrentAuthToken()) {
+          return;
         }
         saveStoredAccount(account);
         applyAccountToUi(account);
@@ -12483,7 +12548,7 @@ if (hasAuthenticatedAccount(currentAccount)) {
 }
 
 if (hasAuthenticatedAccount(currentAccount) && !isStaffMode() && currentAccountMode !== "points") {
-  loadAccount({ silent: true });
+  loadAccount();
   loadShop();
 }
 
