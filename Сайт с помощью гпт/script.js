@@ -500,6 +500,10 @@ const conversationList = document.querySelector("#conversation-list");
 const messageList = document.querySelector("#message-list");
 const messageForm = document.querySelector("#message-form");
 const messageStatus = document.querySelector("#message-status");
+const messageSendStatus = document.querySelector("#message-send-status");
+const messageRetryButton = document.querySelector("#message-retry-button");
+const messageTextInput = messageForm?.querySelector("[name='messageText']");
+const messageSubmitButton = messageForm?.querySelector("button[type='submit']");
 const messagesRefreshButton = document.querySelector("#messages-refresh-button");
 const messageThreadTitle = document.querySelector("#message-thread-title");
 const messageThreadRole = document.querySelector("#message-thread-role");
@@ -532,6 +536,13 @@ let currentAuthMode = hasAuthenticatedStaff(currentStaff) ? "staff" : "student";
 let latestAccount = null;
 let latestShop = null;
 let latestMessages = null;
+let messageSession = "";
+let messageLoad = null;
+let messageDraftKey = "";
+let messageSelection = 0;
+const messageDrafts = new Map();
+const messageSends = new Map();
+const MESSAGE_TIMEOUT_MS = 15000;
 let latestStaffWorkspace = null;
 let currentConversationId = null;
 let currentMessageTab = "";
@@ -717,6 +728,7 @@ function readStoredAccount() {
 
 function saveStoredAccount(account) {
   currentAccount = account;
+  syncMessageSession();
   writeAccountCookie(account);
 
   try {
@@ -728,6 +740,7 @@ function saveStoredAccount(account) {
 
 function clearStoredAccount() {
   currentAccount = null;
+  syncMessageSession();
   showSessionNotice("student");
   clearAccountCookie();
   latestGlobalStreams = [];
@@ -760,6 +773,7 @@ function readStoredStaff() {
 
 function saveStoredStaff(staff) {
   currentStaff = staff;
+  syncMessageSession();
 
   try {
     localStorage.setItem("tutor-current-staff", JSON.stringify(staff));
@@ -770,6 +784,7 @@ function saveStoredStaff(staff) {
 
 function clearStoredStaff() {
   currentStaff = null;
+  syncMessageSession();
   showSessionNotice("staff");
   showSessionNotice("workspace");
 
@@ -3288,6 +3303,7 @@ function enterStaffMode(staff = currentStaff, pageName = "", options) {
   }
 
   currentStaff = staff;
+  syncMessageSession();
   ensureStaffShell();
   document.querySelector(".app")?.classList.add("is-staff-mode");
   applyStaffRoleClass(staff);
@@ -7408,13 +7424,78 @@ async function loadStaffMe() {
   }
 }
 
-function setMessageStatus(message, type = "") {
-  if (!messageStatus) {
-    return;
+function setMessageStatus(message, type = "", canRetry = false) {
+  if (messageStatus) {
+    messageStatus.textContent = message;
+    messageStatus.className = `application-status${type ? ` is-${type}` : ""}`;
   }
+  messageRetryButton?.classList.toggle("is-hidden", !canRetry);
+}
 
-  messageStatus.textContent = message;
-  messageStatus.className = `application-status${type ? ` is-${type}` : ""}`;
+function getMessageSession() {
+  if (hasAuthenticatedStaff()) {
+    const { role, staffId, authToken } = currentStaff.staff;
+    return JSON.stringify([role, Number(staffId), authToken]);
+  }
+  return hasAuthenticatedAccount()
+    ? JSON.stringify(["Student", getCurrentStudentId(), getCurrentAuthToken()])
+    : "";
+}
+
+function resetMessageView() {
+  messageLoad?.abort();
+  messageLoad = null;
+  messageSelection += 1;
+  latestMessages = null;
+  currentConversationId = null;
+  currentMessageTab = "";
+  messageTabLockedByUser = false;
+  messageStartModalOpen = false;
+  messageDrafts.clear();
+  messageSends.clear();
+  if (messageTextInput) {
+    messageTextInput.value = "";
+  }
+  messageDraftKey = "";
+  setMessageStatus("", "");
+  renderMessages(null);
+}
+
+function syncMessageSession() {
+  const session = getMessageSession();
+  if (session !== messageSession) {
+    messageSession = session;
+    resetMessageView();
+  }
+  return session;
+}
+
+function captureMessageSelection() {
+  const session = syncMessageSession();
+  const selection = messageSelection;
+  return () => getMessageSession() === session && messageSelection === selection;
+}
+
+function renderMessageComposer(active) {
+  const key = active ? String(currentConversationId) : "";
+  if (messageTextInput) {
+    if (messageDraftKey !== key) {
+      messageTextInput.value = messageDrafts.get(key)?.text || "";
+    }
+    messageTextInput.disabled = !active;
+  }
+  messageDraftKey = key;
+  if (messageEmojiToggle) {
+    messageEmojiToggle.disabled = !active;
+  }
+  const send = messageSends.get(key);
+  if (messageSubmitButton) {
+    messageSubmitButton.disabled = !active || send?.type === "pending";
+  }
+  if (messageSendStatus) {
+    messageSendStatus.textContent = send?.text || "";
+    messageSendStatus.className = `application-status${send ? ` is-${send.type}` : ""}`;
+  }
 }
 
 function getMessageActor() {
@@ -8023,10 +8104,10 @@ function renderStudentFriendsPanel(friendState = null, actor = getMessageActor()
 }
 
 function renderMessages(payload) {
-  latestMessages = payload;
   const actor = getMessageActor();
   const conversations = payload?.conversations || [];
-  const messages = payload?.messages || [];
+  const hasThread = String(payload?.activeConversationId ?? "") === String(currentConversationId ?? "");
+  const messages = hasThread ? payload?.messages || [] : [];
   const recipients = payload?.recipients || [];
   const tabs = getMessageTabs(recipients, conversations, actor);
   const unreadTotal =
@@ -8043,9 +8124,7 @@ function renderMessages(payload) {
   if (!actor) {
     currentConversationId = null;
     setMessageEmojiPickerOpen(false);
-    messageForm?.querySelectorAll("textarea, button[type='submit'], [data-message-emoji-toggle]").forEach((control) => {
-      control.disabled = true;
-    });
+    renderMessageComposer(false);
 
     if (messageThreadRole) {
       messageThreadRole.textContent = "Чат";
@@ -8066,7 +8145,6 @@ function renderMessages(payload) {
     return;
   }
 
-  currentConversationId = payload?.activeConversationId || conversations[0]?.conversationId || currentConversationId;
   const activeConversation = conversations.find((conversation) => String(conversation.conversationId) === String(currentConversationId));
   const activeConversationTab = activeConversation ? getConversationTab(activeConversation, actor) : "";
 
@@ -8115,9 +8193,7 @@ function renderMessages(payload) {
     setMessageEmojiPickerOpen(false);
   }
 
-  messageForm?.querySelectorAll("textarea, button[type='submit'], [data-message-emoji-toggle]").forEach((control) => {
-    control.disabled = !actor || !activeConversationVisible;
-  });
+  renderMessageComposer(activeConversationVisible);
 
   if (!activeConversationVisible) {
     messageList.innerHTML = `<div class="resource-empty">Выберите чат во вкладке «${escapeHtml(getMessageTabMeta(currentMessageTab).label)}» или создайте новый.</div>`;
@@ -8125,7 +8201,8 @@ function renderMessages(payload) {
   }
 
   if (messages.length === 0) {
-    messageList.innerHTML = `<div class="resource-empty">В этом чате пока нет сообщений.</div>`;
+    const emptyText = hasThread ? "В этом чате пока нет сообщений." : "Переписка пока не загружена.";
+    messageList.innerHTML = `<div class="resource-empty">${emptyText}</div>`;
     return;
   }
 
@@ -8160,49 +8237,95 @@ function isMessagesPageVisible() {
 }
 
 async function loadMessages(conversationId = currentConversationId, options = {}) {
-  const actor = getMessageActor();
-
-  if (!actor) {
-    currentConversationId = null;
-    renderMessages({ conversations: [], messages: [] });
+  const sessionChanged = messageSession !== getMessageSession();
+  const session = syncMessageSession();
+  if (!session) {
+    renderMessages(null);
     setMessageStatus("Войдите как ученик или сотрудник команды.", "error");
     return null;
   }
-
-  setMessageStatus("Загружаю сообщения...", "pending");
-  if (conversationList) {
-    conversationList.innerHTML = renderLoadingCards("Загружаю чаты...", 3);
+  if (sessionChanged) {
+    conversationId = null;
   }
-  if (messageList) {
-    messageList.innerHTML = renderLoadingCards("Загружаю переписку...", 2);
+
+  messageLoad?.abort();
+  const request = new AbortController();
+  messageLoad = request;
+  const isCurrent = () => messageLoad === request && getMessageSession() === session;
+  setMessageStatus("Загружаю сообщения...", "pending");
+  if (!latestMessages) {
+    if (conversationList) {
+      conversationList.innerHTML = renderLoadingCards("Загружаю чаты...", 3);
+    }
+    if (messageList) {
+      messageList.innerHTML = renderLoadingCards("Загружаю переписку...", 2);
+    }
+  } else if (messageDraftKey !== String(conversationId ?? "")) {
+    renderMessages(latestMessages);
   }
 
   try {
     const query = new URLSearchParams();
-    const shouldMarkRead = options.markRead ?? isMessagesPageVisible();
-
     if (conversationId) {
       query.set("conversationId", conversationId);
     }
-
-    if (shouldMarkRead) {
+    if (options.markRead ?? isMessagesPageVisible()) {
       query.set("markRead", "1");
     }
 
-    const queryText = query.toString() ? `?${query.toString()}` : "";
-    const response = await apiFetch(`/api/messages${queryText}`, { cache: "no-store" });
-    const payload = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      throw new Error(payload.message || payload.error || "Сообщения не загрузились");
+    const queryText = query.size ? `?${query}` : "";
+    const response = await apiFetch(`/api/messages${queryText}`, {
+      cache: "no-store",
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(MESSAGE_TIMEOUT_MS)]),
+    });
+    if (!isCurrent()) {
+      return null;
+    }
+    if (response.status === 401 || response.status === 403) {
+      if (response.status === 401) {
+        // Let the account endpoints reconcile the session as they do elsewhere.
+        void (hasAuthenticatedStaff() ? loadStaffMe() : loadAccount());
+      }
+      resetMessageView();
+      setMessageStatus("Доступ к сообщениям недоступен. Проверьте вход и повторите.", "error", true);
+      return null;
+    }
+    const payload = await response.json();
+    if (!isCurrent()) {
+      return null;
+    }
+    if (!response.ok || !Array.isArray(payload?.conversations) || !Array.isArray(payload.messages) ||
+        !Array.isArray(payload.recipients) ||
+        !payload.conversations.every((chat) => chat?.conversationId != null) ||
+        !payload.messages.every((message) => typeof message?.messageText === "string") ||
+        (payload.activeConversationId == null
+          ? payload.conversations.length !== 0 || payload.messages.length !== 0
+          : !payload.conversations.some((chat) => String(chat?.conversationId) === String(payload.activeConversationId)))) {
+      throw new Error("Не удалось загрузить сообщения.");
     }
 
+    latestMessages = payload;
+    currentConversationId = payload.activeConversationId ?? null;
     renderMessages(payload);
     setMessageStatus("", "");
     return payload;
-  } catch (error) {
-    setMessageStatus(error.message || "Не удалось загрузить сообщения.", "error");
+  } catch {
+    if (isCurrent()) {
+      if (!latestMessages) {
+        if (conversationList) {
+          conversationList.innerHTML = '<div class="resource-empty">Чаты не загрузились.</div>';
+        }
+        if (messageList) {
+          messageList.innerHTML = '<div class="resource-empty">Переписка не загрузилась.</div>';
+        }
+      }
+      setMessageStatus("Не удалось загрузить сообщения.", "error", true);
+    }
     return null;
+  } finally {
+    if (messageLoad === request) {
+      messageLoad = null;
+    }
   }
 }
 
@@ -8301,6 +8424,8 @@ async function startMessageConversation(form) {
 
   setMessageStatus("Создаю чат...", "pending");
 
+  const isCurrent = captureMessageSelection();
+
   try {
     const response = await apiFetch("/api/messages/start", {
       method: "POST",
@@ -8311,17 +8436,27 @@ async function startMessageConversation(form) {
     });
     const result = await response.json().catch(() => ({}));
 
+    if (!isCurrent()) {
+      return;
+    }
+
     if (!response.ok) {
       throw new Error(result.message || result.error || "Не удалось создать чат");
     }
 
+    messageSelection += 1;
     currentConversationId = result.activeConversationId;
     currentMessageTab = getRecipientTab({ targetRole }, getMessageActor());
     messageTabLockedByUser = false;
     messageStartModalOpen = false;
-    await loadMessages(currentConversationId, { markRead: true });
-    setMessageStatus("Чат открыт.", "success");
+    const stillSelected = captureMessageSelection();
+    if (await loadMessages(currentConversationId, { markRead: true }) && stillSelected()) {
+      setMessageStatus("Чат открыт.", "success");
+    }
   } catch (error) {
+    if (!isCurrent()) {
+      return;
+    }
     setMessageStatus(error.message || "Не удалось создать чат.", "error");
   } finally {
     if (button) {
@@ -8337,6 +8472,8 @@ async function startStudentFriendChat(friendId) {
 
   setMessageStatus("Открываю чат с другом...", "pending");
 
+  const isCurrent = captureMessageSelection();
+
   try {
     const response = await apiFetch("/api/messages/start", {
       method: "POST",
@@ -8347,18 +8484,28 @@ async function startStudentFriendChat(friendId) {
     });
     const result = await response.json().catch(() => ({}));
 
+    if (!isCurrent()) {
+      return;
+    }
+
     if (!response.ok) {
       throw new Error(result.message || result.error || "Не удалось открыть чат с другом.");
     }
 
+    messageSelection += 1;
     currentConversationId = result.activeConversationId;
     currentMessageTab = "friends";
     messageTabLockedByUser = false;
     showPage("messages", "#messages");
     setActiveNav("messages");
-    await loadMessages(currentConversationId, { markRead: true });
-    setMessageStatus("Чат с другом открыт.", "success");
+    const stillSelected = captureMessageSelection();
+    if (await loadMessages(currentConversationId, { markRead: true }) && stillSelected()) {
+      setMessageStatus("Чат с другом открыт.", "success");
+    }
   } catch (error) {
+    if (!isCurrent()) {
+      return;
+    }
     setMessageStatus(error.message || "Не удалось открыть чат с другом.", "error");
   }
 }
@@ -8390,6 +8537,8 @@ async function startCurrentCourseCuratorChat() {
     detailCuratorButton.disabled = true;
   }
 
+  const isCurrent = captureMessageSelection();
+
   try {
     const response = await apiFetch("/api/messages/start", {
       method: "POST",
@@ -8400,17 +8549,27 @@ async function startCurrentCourseCuratorChat() {
     });
     const result = await response.json().catch(() => ({}));
 
+    if (!isCurrent()) {
+      return;
+    }
+
     if (!response.ok) {
       throw new Error(result.message || result.error || "Не удалось открыть чат с куратором.");
     }
 
+    messageSelection += 1;
     currentConversationId = result.activeConversationId;
     currentMessageTab = "curators";
     messageTabLockedByUser = false;
     openMessages();
-    await loadMessages(currentConversationId, { markRead: true });
-    setMessageStatus(`Чат с куратором ${curator.curatorName || ""} открыт.`, "success");
+    const stillSelected = captureMessageSelection();
+    if (await loadMessages(currentConversationId, { markRead: true }) && stillSelected()) {
+      setMessageStatus(`Чат с куратором ${curator.curatorName || ""} открыт.`, "success");
+    }
   } catch (error) {
+    if (!isCurrent()) {
+      return;
+    }
     setAuthStatus(error.message || "Не удалось открыть чат с куратором.", "error");
   } finally {
     updateCourseCuratorPanel();
@@ -8419,6 +8578,8 @@ async function startCurrentCourseCuratorChat() {
 
 async function sendFriendAction(endpoint, payload = {}) {
   setMessageStatus("Обновляю друзей...", "pending");
+
+  const isCurrent = captureMessageSelection();
 
   try {
     const response = await apiFetch(endpoint, {
@@ -8429,6 +8590,10 @@ async function sendFriendAction(endpoint, payload = {}) {
       body: JSON.stringify(payload),
     });
     const result = await response.json().catch(() => ({}));
+
+    if (!isCurrent()) {
+      return;
+    }
 
     if (!response.ok) {
       throw new Error(result.message || result.error || "Не удалось обновить друзей.");
@@ -8448,9 +8613,14 @@ async function sendFriendAction(endpoint, payload = {}) {
       renderAccountFriends(nextFriendState);
     }
 
-    await Promise.allSettled([loadMessages(currentConversationId), loadAccountFriends()]);
-    setMessageStatus(result.message || "Друзья обновлены.", "success");
+    const [messages] = await Promise.allSettled([loadMessages(currentConversationId), loadAccountFriends()]);
+    if (isCurrent() && messages.status === "fulfilled" && messages.value) {
+      setMessageStatus(result.message || "Друзья обновлены.", "success");
+    }
   } catch (error) {
+    if (!isCurrent()) {
+      return;
+    }
     setMessageStatus(error.message || "Не удалось обновить друзей.", "error");
   }
 }
@@ -8458,53 +8628,68 @@ async function sendFriendAction(endpoint, payload = {}) {
 async function submitMessage(event) {
   event.preventDefault();
 
-  const actor = getMessageActor();
-
-  if (!actor) {
-    setMessageStatus("Сначала войдите в аккаунт ученика или команды.", "error");
+  const session = syncMessageSession();
+  const key = messageDraftKey;
+  if (!session || !key || !messageTextInput || messageTextInput.disabled || messageSends.get(key)?.type === "pending") {
     return;
   }
 
-  const form = event.currentTarget;
-  const submitButton = form.querySelector("button[type='submit']");
-  const payload = Object.fromEntries(new FormData(form).entries());
-  payload.conversationId = currentConversationId;
-
-  if (!String(payload.messageText || "").trim()) {
-    setMessageStatus("Введите сообщение.", "error");
-    form.querySelector("[name='messageText']")?.focus();
+  const text = messageTextInput.value;
+  if (!text.trim()) {
+    messageSends.set(key, { text: "Введите сообщение.", type: "error" });
+    renderMessageComposer(true);
+    messageTextInput.focus();
     return;
   }
 
-  if (submitButton) {
-    submitButton.disabled = true;
-  }
+  const draft = messageDrafts.get(key)?.text === text ? messageDrafts.get(key) : { text };
+  messageDrafts.set(key, draft);
+  const pending = { text: "Отправляю сообщение...", type: "pending" };
+  messageSends.set(key, pending);
+  renderMessageComposer(true);
 
-  setMessageStatus("Отправляю сообщение...", "pending");
-
+  let status = {
+    text: "Доставка не подтверждена. Проверьте переписку перед повторной отправкой.",
+    type: "error",
+  };
+  let sent = false;
   try {
     const response = await apiFetch("/api/messages", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversationId: key, messageText: text }),
+      signal: AbortSignal.timeout(MESSAGE_TIMEOUT_MS),
     });
-    const result = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      throw new Error(result.message || result.error || "Сообщение не отправлено");
+    if (response.status >= 400 && response.status < 500) {
+      status = { text: "Сообщение отклонено. Черновик сохранён.", type: "error" };
+    } else if (response.ok) {
+      const result = await response.json();
+      sent = result?.ok === true && String(result.activeConversationId) === key;
     }
+  } catch {
+    // A failed connection or response cannot confirm whether the server saved the message.
+  }
 
-    form.reset();
-    setMessageEmojiPickerOpen(false);
-    setMessageStatus("Сообщение отправлено.", "success");
-    await loadMessages(result.activeConversationId || currentConversationId);
-  } catch (error) {
-    setMessageStatus(error.message || "Не удалось отправить сообщение.", "error");
-  } finally {
-    if (submitButton) {
-      submitButton.disabled = false;
+  if (getMessageSession() !== session || messageSends.get(key) !== pending) {
+    return;
+  }
+
+  if (sent) {
+    status = { text: "Сообщение отправлено.", type: "success" };
+    if (messageDrafts.get(key) === draft) {
+      messageDrafts.delete(key);
+      if (messageDraftKey === key) {
+        messageTextInput.value = "";
+        setMessageEmojiPickerOpen(false);
+      }
+    }
+  }
+  messageSends.set(key, status);
+
+  if (messageDraftKey === key) {
+    renderMessageComposer(true);
+    if (sent) {
+      await loadMessages(currentConversationId);
     }
   }
 }
@@ -12271,6 +12456,7 @@ if (conversationList) {
 
     if (tabButton) {
       event.preventDefault();
+      messageSelection += 1;
       currentMessageTab = tabButton.dataset.messageTab || currentMessageTab;
       messageTabLockedByUser = true;
 
@@ -12331,6 +12517,7 @@ if (conversationList) {
     const button = event.target.closest("[data-conversation-id]");
 
     if (button) {
+      messageSelection += 1;
       currentConversationId = button.dataset.conversationId;
       messageTabLockedByUser = false;
       loadMessages(currentConversationId, { markRead: true });
@@ -12468,7 +12655,16 @@ if (conversationList) {
 
 if (messageForm) {
   messageForm.addEventListener("submit", submitMessage);
+  messageTextInput?.addEventListener("input", () => {
+    if (messageDraftKey) {
+      messageDrafts.set(messageDraftKey, { text: messageTextInput.value });
+    }
+  });
 }
+
+messageRetryButton?.addEventListener("click", () => {
+  loadMessages(currentConversationId, { markRead: true });
+});
 
 if (messagesRefreshButton) {
   messagesRefreshButton.addEventListener("click", () => {
