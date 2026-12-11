@@ -2818,6 +2818,12 @@ body[data-site-theme] :is(.shop-section-tabs button.is-active, .account-tabs but
   border-width: 2px;
 }
 
+.library-reader[data-library-book="library-book-math"] .library-reader__book {
+  background:
+    linear-gradient(90deg, #145c59 0 10px, transparent 11px),
+    linear-gradient(180deg, #8ee8da, #28a99e);
+}
+
 .library-reader[data-library-book="library-book-physics"] .library-reader__book {
   background:
     linear-gradient(90deg, transparent 48%, rgba(32, 42, 45, 0.35) 49% 51%, transparent 52%),
@@ -7641,6 +7647,8 @@ button.stream-chat-avatar {
   white-space: nowrap;
 }
 
+.shop-preview-pet[data-scene="scene-room"],
+.library-reader__pet[data-scene="scene-room"],
 .profile-pet-chip[data-scene="scene-room"],
 .message-profile-pet[data-scene="scene-room"],
 .friend-card__avatar[data-scene="scene-room"],
@@ -7649,6 +7657,8 @@ button.stream-chat-avatar {
   background: linear-gradient(180deg, #eaf2ff 0 60%, #d6ebd2 61% 100%);
 }
 
+.shop-preview-pet[data-scene="scene-night"],
+.library-reader__pet[data-scene="scene-night"],
 .profile-pet-chip[data-scene="scene-night"],
 .message-profile-pet[data-scene="scene-night"],
 .friend-card__avatar[data-scene="scene-night"],
@@ -7657,6 +7667,8 @@ button.stream-chat-avatar {
   background: linear-gradient(180deg, #17223f 0 60%, #29314d 61% 100%);
 }
 
+.shop-preview-pet[data-scene="scene-space"],
+.library-reader__pet[data-scene="scene-space"],
 .profile-pet-chip[data-scene="scene-space"],
 .message-profile-pet[data-scene="scene-space"],
 .friend-card__avatar[data-scene="scene-space"],
@@ -7665,6 +7677,8 @@ button.stream-chat-avatar {
   background: linear-gradient(180deg, #120d2b 0 60%, #30235f 61% 100%);
 }
 
+.shop-preview-pet[data-scene="scene-beach"],
+.library-reader__pet[data-scene="scene-beach"],
 .profile-pet-chip[data-scene="scene-beach"],
 .message-profile-pet[data-scene="scene-beach"],
 .friend-card__avatar[data-scene="scene-beach"],
@@ -7673,6 +7687,8 @@ button.stream-chat-avatar {
   background: linear-gradient(180deg, #9ddcff 0 56%, #f4d58d 57% 100%);
 }
 
+.shop-preview-pet[data-scene="scene-classroom"],
+.library-reader__pet[data-scene="scene-classroom"],
 .profile-pet-chip[data-scene="scene-classroom"],
 .message-profile-pet[data-scene="scene-classroom"],
 .friend-card__avatar[data-scene="scene-classroom"],
@@ -7681,6 +7697,8 @@ button.stream-chat-avatar {
   background: linear-gradient(180deg, #dfeaff 0 58%, #d6e2c7 59% 100%);
 }
 
+.shop-preview-pet[data-scene="scene-stadium"],
+.library-reader__pet[data-scene="scene-stadium"],
 .profile-pet-chip[data-scene="scene-stadium"],
 .message-profile-pet[data-scene="scene-stadium"],
 .friend-card__avatar[data-scene="scene-stadium"],
@@ -7689,6 +7707,8 @@ button.stream-chat-avatar {
   background: linear-gradient(180deg, #c7e8ff 0 54%, #8bd47f 55% 100%);
 }
 
+.shop-preview-pet[data-scene="scene-teacher-board"],
+.library-reader__pet[data-scene="scene-teacher-board"],
 .profile-pet-chip[data-scene="scene-teacher-board"],
 .message-profile-pet[data-scene="scene-teacher-board"],
 .friend-card__avatar[data-scene="scene-teacher-board"],
@@ -7710,6 +7730,8 @@ button.stream-chat-avatar {
   box-shadow: 0 0 0 4px #1f365c, 136px 6px 0 -24px #ffffff;
 }
 
+.shop-preview-pet[data-scene="scene-teacher-library"],
+.library-reader__pet[data-scene="scene-teacher-library"],
 .profile-pet-chip[data-scene="scene-teacher-library"],
 .message-profile-pet[data-scene="scene-teacher-library"],
 .friend-card__avatar[data-scene="scene-teacher-library"],
@@ -7731,6 +7753,8 @@ button.stream-chat-avatar {
     #fff7ed;
 }
 
+.shop-preview-pet[data-scene="scene-curator-lounge"],
+.library-reader__pet[data-scene="scene-curator-lounge"],
 .profile-pet-chip[data-scene="scene-curator-lounge"],
 .message-profile-pet[data-scene="scene-curator-lounge"],
 .friend-card__avatar[data-scene="scene-curator-lounge"],
@@ -7749,6 +7773,8 @@ button.stream-chat-avatar {
   box-shadow: -112px 40px 0 -16px #63c59a;
 }
 
+.shop-preview-pet[data-scene="scene-curator-calendar"],
+.library-reader__pet[data-scene="scene-curator-calendar"],
 .profile-pet-chip[data-scene="scene-curator-calendar"],
 .message-profile-pet[data-scene="scene-curator-calendar"],
 .friend-card__avatar[data-scene="scene-curator-calendar"],
@@ -7771,6 +7797,8 @@ button.stream-chat-avatar {
     #ffffff;
 }
 
+.shop-preview-pet[data-scene="scene-admin-server"],
+.library-reader__pet[data-scene="scene-admin-server"],
 .profile-pet-chip[data-scene="scene-admin-server"],
 .message-profile-pet[data-scene="scene-admin-server"],
 .friend-card__avatar[data-scene="scene-admin-server"],
@@ -7793,6 +7821,8 @@ button.stream-chat-avatar {
   box-shadow: 104px 12px 0 -8px #0f172a;
 }
 
+.shop-preview-pet[data-scene="scene-admin-dashboard"],
+.library-reader__pet[data-scene="scene-admin-dashboard"],
 .profile-pet-chip[data-scene="scene-admin-dashboard"],
 .message-profile-pet[data-scene="scene-admin-dashboard"],
 .friend-card__avatar[data-scene="scene-admin-dashboard"],
@@ -9427,8 +9457,7 @@ button.stream-chat-avatar {
     0 12px 22px rgba(32, 42, 45, 0.08);
 }
 
-.shop-item[data-shop-slot="fur"] .shop-preview-pet,
-.shop-item[data-shop-slot="eyes"] .shop-preview-pet {
+:is(.shop-item[data-shop-slot="fur"], .shop-item[data-shop-slot="eyes"]) .shop-preview-pet:where([data-scene=""]) {
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.8) 0 56%, var(--shop-soft) 57% 100%),
     var(--shop-soft);
@@ -10610,7 +10639,7 @@ body[data-site-theme] :is(
   box-shadow: 0 12px 24px color-mix(in srgb, var(--blue) 18%, transparent);
 }
 
-body[data-site-theme] :is(.brand__mark, .avatar, .profile-pet-chip, .notification-button) {
+body[data-site-theme] :is(.brand__mark, .avatar, .profile-pet-chip, .notification-button):where(:not([data-scene]:not([data-scene=""]))) {
   border-color: var(--line);
   background:
     linear-gradient(135deg, var(--theme-button-soft), transparent 58%),
@@ -10945,13 +10974,16 @@ body[data-site-theme] :is(.capybara-shop-panel, .staff-shop-panel, .staff-panel:
   min-height: 330px;
   border: 3px solid var(--shop-pixel-ink);
   border-radius: 6px;
+  box-shadow:
+    5px 5px 0 var(--shop-pixel-ink),
+    inset 0 -16px 0 rgba(38, 50, 74, 0.12);
+}
+
+:is(.capybara-shop-panel .capybara-stage, .staff-capybara-stage):where(:not([data-scene]), [data-scene=""]) {
   background:
     linear-gradient(90deg, rgba(255, 253, 248, 0.18) 1px, transparent 1px) 0 0 / 20px 20px,
     linear-gradient(0deg, rgba(255, 253, 248, 0.18) 1px, transparent 1px) 0 0 / 20px 20px,
     linear-gradient(180deg, #bfe8ff 0 56%, #83d37c 57% 100%);
-  box-shadow:
-    5px 5px 0 var(--shop-pixel-ink),
-    inset 0 -16px 0 rgba(38, 50, 74, 0.12);
 }
 
 .capybara-shop-panel .capybara-stage::after,
@@ -11955,6 +11987,25 @@ body[data-site-theme] :is(.capybara-shop-panel, .staff-shop-panel, .staff-panel:
 
 .shop-item__actions {
   align-self: center;
+  min-width: 0;
+}
+
+.shop-item .shop-action-status {
+  max-width: 20ch;
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.shop-item .shop-action-status:empty {
+  margin: 0;
+}
+
+.shop-item .shop-action-status.is-error {
+  color: #861b27;
+}
+
+:is(.capybara-shop-panel, .staff-shop-list) .badge-shop-item {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .capybara[data-outfit] .capybara__clothes {
@@ -21950,7 +22001,7 @@ body:has(.admin-add-details[open]) .admin-directory::after {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   }
 
-  .course-section-tabs,
+  .course-section-tabs:not([hidden]),
   .account-tabs,
   .shop-section-tabs,
   .conversation-filters,
@@ -22111,14 +22162,14 @@ body:has(.admin-add-details[open]) .admin-directory::after {
     min-height: 220px;
   }
 
-  .shop-item {
+  :is(.capybara-shop-panel, .staff-shop-list) .shop-item {
     grid-template-columns: 82px minmax(0, 1fr);
     align-items: center;
   }
 
-  .shop-item__preview {
+  :is(.capybara-shop-panel, .staff-shop-list) .shop-item__preview {
     width: 82px;
-    min-height: 82px;
+    height: 82px;
   }
 
   .shop-item__actions {
@@ -22253,11 +22304,11 @@ body:has(.admin-add-details[open]) .admin-directory::after {
     max-height: 39dvh;
   }
 
-  .shop-item {
+  :is(.capybara-shop-panel, .staff-shop-list) .shop-item {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .shop-item__preview {
+  :is(.capybara-shop-panel, .staff-shop-list) .shop-item__preview {
     width: 100%;
   }
 

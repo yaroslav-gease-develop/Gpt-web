@@ -67,7 +67,7 @@ const courseKeyAliases = {
 
 function normalizeCourseKey(courseKey) {
   const key = String(courseKey || "").trim();
-  return courseKeyAliases[key] || key;
+  return Object.hasOwn(courseKeyAliases, key) ? courseKeyAliases[key] : key;
 }
 
 const fallbackLessons = {
@@ -439,6 +439,8 @@ const detailProgressText = document.querySelector("#detail-progress-text");
 const detailProgressLabel = document.querySelector("#detail-progress-label");
 const breadcrumbCourse = document.querySelector("#breadcrumb-course");
 const coursePage = document.querySelector("[data-page='course']");
+const courseLoadStatus = document.querySelector("#course-load-status");
+const courseContent = coursePage.querySelectorAll("[data-course-content], [data-course-panel]");
 const donut = document.querySelector(".donut");
 const lessonList = document.querySelector("#lesson-list");
 const homeworkList = document.querySelector("#homework-list");
@@ -504,6 +506,10 @@ const conversationList = document.querySelector("#conversation-list");
 const messageList = document.querySelector("#message-list");
 const messageForm = document.querySelector("#message-form");
 const messageStatus = document.querySelector("#message-status");
+const messageSendStatus = document.querySelector("#message-send-status");
+const messageRetryButton = document.querySelector("#message-retry-button");
+const messageTextInput = messageForm?.querySelector("[name='messageText']");
+const messageSubmitButton = messageForm?.querySelector("button[type='submit']");
 const messagesRefreshButton = document.querySelector("#messages-refresh-button");
 const messageThreadTitle = document.querySelector("#message-thread-title");
 const messageThreadRole = document.querySelector("#message-thread-role");
@@ -514,7 +520,8 @@ const messageEmojiToggle = document.querySelector("[data-message-emoji-toggle]")
 let currentCourseKey = "math";
 let currentCourseView = "lessons";
 let currentCourseAccess = null;
-let currentLessons = getFallbackLessons("math");
+let currentLessons = [];
+let courseLoadId = 0;
 let libraryLoaded = false;
 let libraryAccessKey = "";
 let latestLibraryNotes = [];
@@ -529,10 +536,19 @@ const librarySpeechPhrases = [
 ];
 let currentAccount = readStoredAccount();
 let currentStaff = readStoredStaff();
+let accountRefresh = 0;
+let staffRefresh = 0;
 let currentAuthMode = hasAuthenticatedStaff(currentStaff) ? "staff" : "student";
 let latestAccount = null;
 let latestShop = null;
 let latestMessages = null;
+let messageSession = "";
+let messageLoad = null;
+let messageDraftKey = "";
+let messageSelection = 0;
+const messageDrafts = new Map();
+const messageSends = new Map();
+const MESSAGE_TIMEOUT_MS = 15000;
 let latestStaffWorkspace = null;
 let currentConversationId = null;
 let currentMessageTab = "";
@@ -559,6 +575,12 @@ let currentAccountTab = "profile";
 let currentAccountMode = "profile";
 let currentShopSection = "all";
 let currentStaffShopSection = "all";
+let studentShopRequest = null;
+let staffWorkspaceRequest = null;
+let staffShopLoadError = "";
+let shopLoginRequested = false;
+const shopActions = { student: null, staff: null };
+const shopPreviewCodes = { student: "", staff: "" };
 const SITE_THEME_CACHE_KEY = "tutor-site-theme";
 
 function isPageVisible(pageName) {
@@ -712,6 +734,7 @@ function readStoredAccount() {
 
 function saveStoredAccount(account) {
   currentAccount = account;
+  syncMessageSession();
   writeAccountCookie(account);
 
   try {
@@ -723,12 +746,25 @@ function saveStoredAccount(account) {
 
 function clearStoredAccount() {
   currentAccount = null;
+  syncMessageSession();
+  showSessionNotice("student");
   clearAccountCookie();
+  latestGlobalStreams = [];
+  latestCourseStreams = [];
+  latestStudentCalls = [];
+  closeStreamChat();
+  document.querySelector("#stream-chat-messages")?.replaceChildren();
+  refreshVisibleStreamCards();
+  loadStreams();
 
   try {
     localStorage.removeItem("tutor-current-account");
   } catch (error) {
     console.info("Не удалось очистить аккаунт локально.", error);
+  }
+
+  if (isPageVisible("course")) {
+    openCourse(currentCourseKey, currentCourseView, { openPreview: activeRoute?.openPreview });
   }
 }
 
@@ -743,6 +779,7 @@ function readStoredStaff() {
 
 function saveStoredStaff(staff) {
   currentStaff = staff;
+  syncMessageSession();
 
   try {
     localStorage.setItem("tutor-current-staff", JSON.stringify(staff));
@@ -753,6 +790,9 @@ function saveStoredStaff(staff) {
 
 function clearStoredStaff() {
   currentStaff = null;
+  syncMessageSession();
+  showSessionNotice("staff");
+  showSessionNotice("workspace");
 
   try {
     localStorage.removeItem("tutor-current-staff");
@@ -1000,25 +1040,97 @@ function apiFetch(url, options = {}) {
   });
 }
 
-function showPage(pageName) {
+let activeRoute = null;
+let restoringRoute = false;
+let routeEntryNumber = 0;
+const routeScrollPositions = new Map();
+
+function saveRouteScrollPosition(entryId) {
+  const position = window.scrollY;
+  routeScrollPositions.set(entryId, position);
+  try {
+    sessionStorage.setItem(`tutor-route-scroll:${entryId}`, String(position));
+  } catch {
+    // Keep in-document history working when session storage is unavailable.
+  }
+}
+
+function getRouteScrollPosition(entryId) {
+  if (routeScrollPositions.has(entryId)) {
+    return routeScrollPositions.get(entryId);
+  }
+  try {
+    return Number(sessionStorage.getItem(`tutor-route-scroll:${entryId}`)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function showPage(pageName, hash, { replace = false, ...details } = {}) {
+  const previousRoute = activeRoute;
+  const previousEntry = history.state?.tutorRoute;
+  const sameEntry = previousRoute?.hash === hash && location.hash === hash;
+  const useCurrentEntry = restoringRoute || replace || !previousRoute || sameEntry;
+  const entryId = (useCurrentEntry && previousEntry?.id) || `${performance.timeOrigin}:${++routeEntryNumber}`;
+
+  if (previousRoute && previousRoute.id !== entryId) {
+    saveRouteScrollPosition(previousRoute.id);
+  }
+
+  activeRoute = { id: entryId, hash, ...details };
+  if (useCurrentEntry) {
+    history.replaceState({ ...history.state, tutorRoute: activeRoute }, "", hash);
+  } else {
+    history.pushState({ tutorRoute: activeRoute }, "", hash);
+  }
+
+  let currentPage;
   document.querySelectorAll("[data-page]").forEach((page) => {
     const isCurrent = page.dataset.page === pageName;
     page.classList.toggle("is-hidden", !isCurrent);
     page.setAttribute("aria-hidden", String(!isCurrent));
+    if (isCurrent) {
+      currentPage = page;
+    }
   });
 
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (previousRoute?.hash === hash && previousRoute.id === entryId) {
+    return;
+  }
+
+  document.querySelector("[data-route-notice]")?.remove();
+  if (previousRoute && currentPage) {
+    currentPage.tabIndex = -1;
+    currentPage.focus({ preventScroll: true });
+  }
+  const scrollY = restoringRoute && previousEntry?.hash === hash ? getRouteScrollPosition(entryId) : 0;
+  window.scrollTo({ top: scrollY, behavior: "instant" });
+}
+
+function updateRouteDetails(details) {
+  activeRoute = { ...activeRoute, ...details };
+  history.replaceState({ ...history.state, tutorRoute: activeRoute }, "");
+}
+
+function showRouteNotice(message) {
+  document.querySelector("[data-route-notice]")?.remove();
+  const notice = document.createElement("p");
+  notice.dataset.routeNotice = "";
+  notice.className = "resource-empty";
+  notice.setAttribute("role", "status");
+  notice.textContent = message;
+  document.querySelector("[data-page]:not(.is-hidden)")?.prepend(notice);
 }
 
 function setActiveNav(pageName) {
   sideLinks.forEach((link) => {
-    const isHome = pageName === "home" && Boolean(link.dataset.openHome);
-    const isStudy = pageName === "study" && Boolean(link.dataset.openStudy);
-    const isMessages = pageName === "messages" && Boolean(link.dataset.openMessages);
-    const isLibrary = pageName === "library" && Boolean(link.dataset.openLibrary);
-    const isSupport = pageName === "support" && Boolean(link.dataset.openSupport);
-    const isAccount = pageName === "account" && Boolean(link.dataset.openAccount);
-    const isPoints = pageName === "points" && Boolean(link.dataset.openPoints);
+    const isHome = pageName === "home" && Object.hasOwn(link.dataset, "openHome");
+    const isStudy = pageName === "study" && Object.hasOwn(link.dataset, "openStudy");
+    const isMessages = pageName === "messages" && Object.hasOwn(link.dataset, "openMessages");
+    const isLibrary = pageName === "library" && Object.hasOwn(link.dataset, "openLibrary");
+    const isSupport = pageName === "support" && Object.hasOwn(link.dataset, "openSupport");
+    const isAccount = pageName === "account" && Object.hasOwn(link.dataset, "openAccount");
+    const isPoints = pageName === "points" && Object.hasOwn(link.dataset, "openPoints");
     link.classList.toggle("is-active", isHome || isStudy || isMessages || isLibrary || isSupport || isAccount || isPoints);
   });
 }
@@ -1084,10 +1196,9 @@ function renderLoadingCards(message = "Загружаем данные...", coun
   `;
 }
 
-function openHome() {
-  showPage("home");
+function openHome(options) {
+  showPage("home", "#home", options);
   setActiveNav("home");
-  history.replaceState(null, "", "#home");
   loadStreams();
 }
 
@@ -1096,17 +1207,15 @@ function setActiveStudyNav() {
 }
 
 function openLibrary() {
-  showPage("library");
+  showPage("library", "#library");
   setActiveNav("library");
-  history.replaceState(null, "", "#library");
   updateLibraryReader();
   loadNotesLibrary();
 }
 
 function openSupport() {
-  showPage("support");
+  showPage("support", "#support");
   setActiveNav("support");
-  history.replaceState(null, "", "#support");
 }
 
 function openMessages() {
@@ -1115,13 +1224,12 @@ function openMessages() {
     return;
   }
 
-  showPage("messages");
+  showPage("messages", "#messages");
   setActiveNav("messages");
-  history.replaceState(null, "", "#messages");
   loadMessages(currentConversationId, { markRead: true });
 }
 
-function openAccount(returnCourseKey = "") {
+function openAccount({ returnCourseKey = "", ...options } = {}) {
   returnToCourse.dataset.courseKey = returnCourseKey;
   returnToCourse.classList.toggle("is-hidden", !returnCourseKey);
   if (isStaffMode()) {
@@ -1129,10 +1237,9 @@ function openAccount(returnCourseKey = "") {
     return;
   }
 
-  showPage("account");
+  showPage("account", "#account", { ...options, returnCourseKey });
   setAccountMode("profile");
   setActiveNav("account");
-  history.replaceState(null, "", "#account");
   loadAccount();
   loadAccountFriends();
 }
@@ -1143,10 +1250,9 @@ function openPoints() {
     return;
   }
 
-  showPage("account");
+  showPage("account", "#points");
   setAccountMode("points");
   setActiveNav("points");
-  history.replaceState(null, "", "#points");
   loadAccount();
   loadShop();
 }
@@ -1332,7 +1438,9 @@ function setAccountMode(mode = "profile") {
     accountSideColumn.classList.toggle("is-hidden", isPointsMode);
   }
 
-  const visibleTabs = isPointsMode ? new Set(["shop", "achievements"]) : new Set(["profile", "progress", "friends", "status"]);
+  const visibleTabs = isPointsMode
+    ? new Set(hasAuthenticatedAccount() ? ["shop", "achievements"] : ["shop"])
+    : new Set(["profile", "progress", "friends", "status"]);
   accountTabs.forEach((tab) => {
     const visible = visibleTabs.has(tab.dataset.accountTab || "");
     tab.classList.toggle("is-hidden", !visible);
@@ -1342,7 +1450,7 @@ function setAccountMode(mode = "profile") {
   document.querySelector(".account-tabs")?.classList.remove("is-hidden");
 
   if (isPointsMode) {
-    setAccountTab(currentAccountTab === "achievements" ? "achievements" : "shop");
+    setAccountTab(visibleTabs.has(currentAccountTab) ? currentAccountTab : "shop");
     return;
   }
 
@@ -1494,7 +1602,9 @@ function updateProfileSummary(account = latestAccount) {
   }
 
   if (accountProfileStatus) {
-    const activeBadge = account?.student?.activeBadge || null;
+    const activeBadge = Array.isArray(latestShop?.badges)
+      ? latestShop.badges.find((badge) => badge.isEquipped)
+      : account?.student?.activeBadge;
     const activeBadgeMarkup = renderProfileBadgeMarkup(activeBadge, "profile-status-badge");
     accountProfileStatus.innerHTML = hasSession
       ? `
@@ -1551,13 +1661,23 @@ function updatePointsPanels(account = latestAccount) {
 
 function applyGuestUi(message = "Войдите или создайте аккаунт, чтобы видеть личный прогресс.") {
   latestAccount = null;
+  latestShop = null;
+  studentShopRequest = null;
+  shopActions.student = null;
+  shopPreviewCodes.student = "";
+  if (currentAccountMode === "points") {
+    setAccountMode("points");
+  }
 
   if (profileName && !isStaffMode()) {
     profileName.textContent = "Гость";
   }
 
-  resetProfilePetAvatar();
-  applySiteTheme([]);
+  if (!isStaffMode()) {
+    resetProfilePetAvatar();
+    clearPixelPetElement(capybaraPreview);
+    applySiteTheme([]);
+  }
 
   if (accountStudentName) {
     accountStudentName.textContent = "Войдите в аккаунт";
@@ -1821,7 +1941,7 @@ function renderAccountAchievementsEmpty(message) {
   }
 
   if (accountAchievementsList) {
-    accountAchievementsList.innerHTML = `<div class="resource-empty">${escapeHtml(message)}</div>`;
+    accountAchievementsList.replaceChildren();
   }
 }
 
@@ -1842,7 +1962,7 @@ function updateCourseCuratorPanel(courseAccess = currentCourseAccess) {
 
   const accountCourse = getAccountCourse(currentCourseKey);
   const curator = getCurrentCourseCurator();
-  const hasCourseAccess = Boolean(currentCourseAccess?.isOwned || accountCourse?.isOwned);
+  const hasCourseAccess = Boolean(currentCourseAccess?.isOwned ?? accountCourse?.isOwned);
 
   if (detailCuratorName) {
     detailCuratorName.textContent = curator.curatorName || "Куратор курса";
@@ -1920,37 +2040,41 @@ function applyAccountToUi(account = latestAccount) {
   }
 
   latestAccount = account;
-  if (Array.isArray(account.profileItems)) {
-    applySiteTheme(account.profileItems);
-    updateLibraryReader(account.profileItems);
+  if (Array.isArray(account.profileItems) && !isStaffMode()) {
+    const items = latestShop?.items || account.profileItems;
+    applyCapybaraOutfit(items);
   }
   updateProfileSummary(account);
-  updatePointsPanels(account);
+  updatePointsPanels(latestShop || account);
   applyAccountToCourseCards(account);
   renderAccountProgress(account);
   renderAccountAchievements(latestShop);
   if (currentAccountMode === "profile") {
     loadAccountFriends();
   }
-  applyCourseDetailProgress(currentCourseKey, getAccountCourse(currentCourseKey));
+  if (currentCourseAccess?.isOwned) {
+    applyCourseDetailProgress(currentCourseKey, getAccountCourse(currentCourseKey));
+  }
   renderGlobalNotifications();
 }
 
-function renderShopEmpty(message) {
-  latestShop = null;
-
+function renderShopEmpty(message, state = "guest") {
   if (shopBalance) {
-    shopBalance.textContent = hasAuthenticatedAccount() ? "Загружаю баланс..." : "Баланс появится после входа";
+    shopBalance.textContent = latestShop
+      ? `${formatNumber(latestShop.pointsTotal)} баллов`
+      : { guest: "Баланс появится после входа", pending: "Загружаю баланс…", error: "Баланс недоступен" }[state];
   }
 
   if (shopItemsList) {
-    shopItemsList.innerHTML = `<div class="resource-empty">${escapeHtml(message)}</div>`;
+    const action = {
+      guest: '<button type="button" class="submit-button" data-shop-login>Войти в магазин</button>',
+      error: '<button type="button" class="submit-button" data-shop-retry>Повторить</button>',
+    }[state] || "";
+    shopItemsList.innerHTML = `<div class="resource-empty"><p>${escapeHtml(message)}</p>${action}</div>`;
   }
 
-  renderAccountAchievementsEmpty(hasAuthenticatedAccount() ? "Достижения загрузятся вместе с магазином." : "Достижения появятся после входа.");
-
-  if (capybaraPreview) {
-    clearPixelPetPreview();
+  if (!latestShop) {
+    renderAccountAchievementsEmpty(message);
   }
 }
 
@@ -2265,8 +2389,8 @@ function getPixelPetAttributes(items = []) {
 
 function getLibraryStyleAttributes(items = []) {
   const equipped = (items || []).filter((item) => item?.isEquipped && item?.cssClass);
-  const book = equipped.find((item) => getShopSlot(item.itemType) === "library_book")?.cssClass || "library-book-math";
-  const place = equipped.find((item) => getShopSlot(item.itemType) === "library_place")?.cssClass || "library-place-home";
+  const book = equipped.find((item) => getShopSlot(item.itemType) === "library_book")?.cssClass || "";
+  const place = equipped.find((item) => getShopSlot(item.itemType) === "library_place")?.cssClass || "";
 
   return { book, place };
 }
@@ -2416,31 +2540,11 @@ function applyPixelPetOutfit(petElement, items = []) {
   }
 
   clearPixelPetElement(petElement);
-
-  items
-    .filter((item) => item.isEquipped && item.cssClass)
-    .forEach((item) => {
-      const slot = getShopSlot(item.itemType);
-
-      if (slot === "theme") {
-        return;
-      }
-
-      if (slot === "library_book" || slot === "library_place") {
-        return;
-      }
-
-      if (slot === "scene") {
-        getPixelPetSceneTarget(petElement)?.setAttribute("data-scene", item.cssClass);
-        return;
-      }
-
-      petElement.dataset[slot] = item.cssClass;
-    });
-}
-
-function clearPixelPetPreview() {
-  clearPixelPetElement(capybaraPreview);
+  const { attrs, scene } = getPixelPetAttributes(items);
+  Object.assign(petElement.dataset, attrs);
+  if (scene) {
+    getPixelPetSceneTarget(petElement)?.setAttribute("data-scene", scene);
+  }
 }
 
 function resetProfilePetAvatar() {
@@ -2449,14 +2553,81 @@ function resetProfilePetAvatar() {
 }
 
 function applyCapybaraOutfit(items = []) {
+  if (isStaffMode()) {
+    return;
+  }
   applySiteTheme(items);
-  applyPixelPetOutfit(capybaraPreview, items);
+  syncShopPreview(shopItemsList, "student", items);
   applyPixelPetOutfit(profilePetPreview, items);
   updateLibraryReader(items);
 
   if (profileAvatar && hasAuthenticatedAccount() && !isStaffMode()) {
     profileAvatar.classList.add("has-pet-avatar");
   }
+}
+
+function shopActionSession(role) {
+  return role === "staff"
+    ? (isStaffMode() ? currentStaff.staff.authToken : "")
+    : (!isStaffMode() && hasAuthenticatedAccount() ? getCurrentAuthToken() : "");
+}
+
+function renderShopActions(button, code, previewItem) {
+  const preview = previewItem && !["theme", "library_book", "library_place"].includes(getShopSlot(previewItem.itemType))
+    ? `<button type="button" class="shop-preview-button" data-shop-preview="${escapeHtml(previewItem.itemCode)}" aria-pressed="false">Примерить</button>`
+    : "";
+  return `<div class="shop-item__actions" data-shop-action-code="${escapeHtml(code)}">
+    ${button}${preview}<p class="shop-action-status" role="status"></p>
+  </div>`;
+}
+
+function syncShopPreview(list, role, items) {
+  const equipped = items.filter((item) => item.isEquipped);
+  const previewCode = shopPreviewCodes[role];
+  const previewItem = previewCode && items.find((item) => item.itemCode === previewCode);
+  const pet = role === "staff" ? document.querySelector(".staff-shop-pet__pet") : capybaraPreview;
+  applyPixelPetOutfit(pet, previewItem ? getShopPreviewItems(previewItem, equipped) : equipped);
+  list?.querySelectorAll("[data-shop-preview]").forEach((button) => {
+    const active = button.dataset.shopPreview === previewCode;
+    button.setAttribute("aria-pressed", String(active));
+    button.textContent = active ? "Сбросить примерку" : "Примерить";
+  });
+}
+
+function toggleShopPreview(button, role, items) {
+  if (!items) {
+    return;
+  }
+  const code = button.dataset.shopPreview;
+  shopPreviewCodes[role] = shopPreviewCodes[role] === code ? "" : code;
+  syncShopPreview(button.closest(".shop-items-list"), role, items);
+}
+
+function syncShopActions(list, role) {
+  const operation = shopActions[role];
+  const state = operation?.session === shopActionSession(role) ? operation : null;
+  list?.querySelectorAll("[data-shop-action-code]").forEach((actions) => {
+    const isCurrent = state?.code === actions.dataset.shopActionCode;
+    const message = isCurrent ? state.message : "";
+    const status = actions.querySelector(".shop-action-status");
+    const button = actions.querySelector("[data-shop-action]");
+    if (button) {
+      button.disabled = Boolean(state?.pending || (role === "student" && studentShopRequest));
+    }
+    status.textContent = message;
+    status.classList.toggle("is-error", Boolean(isCurrent && state.error));
+  });
+}
+
+function renderItemShopButton(item, prefix) {
+  const action = !item.isOwned ? "buy" : item.isEquipped ? "unequip" : "equip";
+  const label = {
+    buy: getShopSlot(item.itemType) === "theme" ? "Купить и применить" : "Купить",
+    equip: "Надеть",
+    unequip: "Снять",
+  }[action];
+
+  return `<button type="button" data-shop-action data-${prefix}-${action}="${escapeHtml(item.itemCode)}">${label}</button>`;
 }
 
 function renderBadgeShopSection(shop) {
@@ -2473,10 +2644,10 @@ function renderBadgeShopSection(shop) {
         .map((badge) => {
           const action = badge.isOwned
             ? badge.isEquipped
-              ? `<button type="button" data-badge-unequip="${escapeHtml(badge.badgeCode)}">Снять</button>`
-              : `<button type="button" data-badge-equip="${escapeHtml(badge.badgeCode)}">Надеть</button>`
+              ? `<button type="button" data-shop-action data-badge-unequip="${escapeHtml(badge.badgeCode)}">Снять</button>`
+              : `<button type="button" data-shop-action data-badge-equip="${escapeHtml(badge.badgeCode)}">Надеть</button>`
             : badge.badgeType === "shop"
-              ? `<button type="button" data-badge-buy="${escapeHtml(badge.badgeCode)}">Купить</button>`
+              ? `<button type="button" data-shop-action data-badge-buy="${escapeHtml(badge.badgeCode)}">Купить</button>`
               : `<button type="button" disabled>Откроется</button>`;
           const lockText = badge.badgeType === "achievement" && !badge.isOwned ? `Нужно ${formatNumber(badge.unlockPercent || 0)}% курса` : "";
 
@@ -2492,7 +2663,7 @@ function renderBadgeShopSection(shop) {
                   ${badge.isEquipped ? `<span class="resource-chip is-green">Активна</span>` : badge.isOwned ? `<span class="resource-chip is-green">Открыта</span>` : ""}
                 </div>
               </div>
-              <div class="shop-item__actions">${action}</div>
+              ${renderShopActions(action, `badge:${badge.badgeCode}`)}
             </article>
           `;
         })
@@ -2533,13 +2704,6 @@ function renderShop(shop) {
           <h3>${escapeHtml(getShopTypeLabel(slot))}</h3>
           ${sectionItems
             .map((item) => {
-              const buyLabel = getShopSlot(item.itemType) === "theme" ? "Купить и применить" : "Купить";
-              const action = item.isOwned
-                ? item.isEquipped
-                  ? `<button type="button" data-shop-unequip="${escapeHtml(item.itemCode)}">Снять</button>`
-                  : `<button type="button" data-shop-equip="${escapeHtml(item.itemCode)}">Надеть</button>`
-                : `<button type="button" data-shop-buy="${escapeHtml(item.itemCode)}">${escapeHtml(buyLabel)}</button>`;
-
               return `
                 <article class="shop-item"${getShopItemAttrs(item)}>
                   ${renderShopItemPreview(item, equippedItems)}
@@ -2552,9 +2716,7 @@ function renderShop(shop) {
                       ${item.isOwned ? `<span class="resource-chip is-green">${item.isEquipped ? "Надето" : "Куплено"}</span>` : ""}
                     </div>
                   </div>
-                  <div class="shop-item__actions">
-                    ${action}
-                  </div>
+                  ${renderShopActions(renderItemShopButton(item, "shop"), `item:${item.itemCode}`, item)}
                 </article>
               `;
             })
@@ -2577,31 +2739,54 @@ function renderShop(shop) {
       `
       : "";
   const content = libraryPreview || itemSections || badgeSection ? `${libraryPreview}${itemSections}${badgeSection}` : `<div class="resource-empty">${escapeHtml(emptyText)}</div>`;
+  const scrollTop = shopItemsList.scrollTop;
   shopItemsList.innerHTML = `${renderShopSectionTabs()}${content}`;
+  shopItemsList.scrollTop = scrollTop;
+  syncShopActions(shopItemsList, "student");
+  syncShopPreview(shopItemsList, "student", items);
   renderAccountAchievements(shop);
 }
 
 async function loadShop() {
-  if (!hasAuthenticatedAccount()) {
-    renderShopEmpty("Войдите в аккаунт, чтобы покупать одежду для капибары.");
+  const session = shopActionSession("student");
+  if (!session) {
+    if (!isStaffMode()) {
+      renderShopEmpty("Войдите, чтобы покупать предметы и сохранять образ капибары.");
+    }
     return null;
   }
 
-  renderShopEmpty("Загружаю магазин из базы...");
+  if (studentShopRequest?.session === session || shopActions.student?.pending) {
+    return null;
+  }
+
+  const request = { session };
+  studentShopRequest = request;
+  renderShopEmpty("Загружаю магазин…", "pending");
 
   try {
     const response = await apiFetch("/api/shop", { cache: "no-store" });
-    const shop = await response.json().catch(() => ({}));
+    const shop = await response.json();
 
-    if (!response.ok) {
-      throw new Error(shop.message || shop.error || "Не удалось загрузить магазин");
+    if (!response.ok || !Array.isArray(shop.items)) {
+      throw new Error(shop.message || shop.error || "Не удалось загрузить магазин.");
     }
 
-    renderShop(shop);
+    if (studentShopRequest === request && session === shopActionSession("student")) {
+      studentShopRequest = null;
+      renderShop(shop);
+    }
     return shop;
   } catch (error) {
-    renderShopEmpty(error.message || "Магазин не загрузился. Проверьте сервер.");
+    if (studentShopRequest === request && session === shopActionSession("student")) {
+      const message = error instanceof SyntaxError ? "Сервер вернул некорректный ответ." : error.message;
+      renderShopEmpty(`Магазин недоступен. ${message || ""}`.trim(), "error");
+    }
     return null;
+  } finally {
+    if (studentShopRequest === request) {
+      studentShopRequest = null;
+    }
   }
 }
 
@@ -2621,105 +2806,65 @@ async function refreshVisibleProfileSurfaces() {
   }
 }
 
-async function sendShopAction(endpoint, itemCode, extraPayload = {}) {
-  if (!hasAuthenticatedAccount()) {
-    renderShopEmpty("Войдите в аккаунт, чтобы покупать одежду для капибары.");
+async function sendShopUpdate(role, endpoint, payload) {
+  const session = shopActionSession(role);
+  if (!session || shopActions[role]?.pending || (role === "student" && studentShopRequest)) {
     return;
   }
+
+  const code = payload.badgeCode ? `badge:${payload.badgeCode}` : `item:${payload.itemCode}`;
+  const operation = { session, code, pending: true, message: "Обновляю…" };
+  const getList = () => role === "staff" ? document.querySelector(".staff-shop-list") : shopItemsList;
+  shopActions[role] = operation;
+  syncShopActions(getList(), role);
 
   try {
     const response = await apiFetch(endpoint, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ itemCode, ...extraPayload }),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
     });
     const shop = await response.json().catch(() => ({}));
 
-    if (!response.ok) {
-      throw new Error(shop.message || shop.error || "Не удалось обновить магазин");
+    if (shopActions[role] !== operation || shopActionSession(role) !== session) {
+      return;
+    }
+    if (!response.ok || !Array.isArray(shop.items)) {
+      throw new Error(shop.message || shop.error || "Не удалось обновить магазин. Повторите попытку.");
     }
 
-    renderShop(shop);
-    await loadAccount({ silent: true });
-    await refreshVisibleProfileSurfaces();
+    operation.message = "Готово.";
+    if (payload.itemCode === shopPreviewCodes[role] && shop.items.some((item) => item.itemCode === payload.itemCode && item.isEquipped)) {
+      shopPreviewCodes[role] = "";
+    }
+    if (role === "staff") {
+      staffWorkspaceRequest = null;
+      latestStaffWorkspace = { ...latestStaffWorkspace, staffShop: shop };
+      if (currentStaffPage === "messages") {
+        updateStaffWorkspaceHeader(currentStaffPage);
+      } else {
+        renderStaffPage(currentStaffPage);
+      }
+    } else {
+      studentShopRequest = null;
+      renderShop(shop);
+      if (payload.badgeCode) {
+        updateProfileSummary();
+      }
+      updatePointsPanels(shop);
+    }
+
+    void refreshVisibleProfileSurfaces();
   } catch (error) {
-    if (shopItemsList) {
-      shopItemsList.insertAdjacentHTML("afterbegin", `<div class="resource-empty">${escapeHtml(error.message || "Действие не выполнено.")}</div>`);
+    if (shopActions[role] === operation && shopActionSession(role) === session) {
+      operation.message = error.message || "Действие не выполнено. Повторите попытку.";
+      operation.error = true;
     }
-  }
-}
-
-async function sendBadgeAction(endpoint, badgeCode, extraPayload = {}) {
-  if (!hasAuthenticatedAccount()) {
-    renderShopEmpty("Войдите в аккаунт, чтобы управлять плашками.");
-    return;
-  }
-
-  try {
-    const response = await apiFetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ badgeCode, ...extraPayload }),
-    });
-    const shop = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      throw new Error(shop.message || shop.error || "Не удалось обновить плашку");
+  } finally {
+    if (shopActions[role] === operation) {
+      operation.pending = false;
+      syncShopActions(getList(), role);
     }
-
-    renderShop(shop);
-    await loadAccount({ silent: true });
-    await refreshVisibleProfileSurfaces();
-  } catch (error) {
-    if (shopItemsList) {
-      shopItemsList.insertAdjacentHTML("afterbegin", `<div class="resource-empty">${escapeHtml(error.message || "Действие с плашкой не выполнено.")}</div>`);
-    }
-  }
-}
-
-async function sendStaffShopAction(endpoint, itemCode, extraPayload = {}) {
-  if (!hasAuthenticatedStaff()) {
-    setStaffWorkspaceStatus("Войдите в аккаунт команды.", "error");
-    return;
-  }
-
-  setStaffWorkspaceStatus("Обновляю магазин команды...", "pending");
-
-  try {
-    const response = await apiFetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ itemCode, ...extraPayload }),
-    });
-    const result = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      throw new Error(result.message || result.error || "Не удалось обновить магазин команды.");
-    }
-
-    if (Array.isArray(result.items)) {
-      latestStaffWorkspace = {
-        ...(latestStaffWorkspace || {}),
-        staffShop: {
-          pointsTotal: Number(result.pointsTotal || 0),
-          items: result.items,
-        },
-      };
-      applySiteTheme(result.items);
-      renderStaffPage(currentStaffPage);
-    }
-
-    await loadStaffWorkspace();
-    await refreshVisibleProfileSurfaces();
-    setStaffWorkspaceStatus("Магазин команды обновлен.", "success");
-  } catch (error) {
-    setStaffWorkspaceStatus(error.message || "Не удалось обновить магазин команды.", "error");
   }
 }
 
@@ -2732,42 +2877,69 @@ function setAuthStatus(message, type = "") {
   authStatus.className = `auth-status${type ? ` is-${type}` : ""}`;
 }
 
-async function loadAccount({ silent = false } = {}) {
+function showSessionNotice(mode, message = "") {
+  const notice = document.querySelector(`[data-session-notice="${mode}"]`);
+  if (!notice) {
+    return;
+  }
+  notice.hidden = !message;
+  notice.querySelector("[role='status']").textContent = message;
+}
+
+async function fetchSessionData(url) {
+  const response = await apiFetch(url, { cache: "no-store", signal: AbortSignal.timeout(10000) });
+  if (!response.ok) {
+    throw response;
+  }
+  return response.json();
+}
+
+function sessionLoadMessage(error) {
+  if (error.status === 403) {
+    return "Сервер отказал в доступе к данным.";
+  }
+  if (error.name === "TimeoutError") {
+    return "Сервер отвечает слишком долго.";
+  }
+  if (error.name === "SyntaxError") {
+    return "Сервер вернул некорректные данные.";
+  }
+  return error.status ? "Не удалось обновить данные кабинета." : "Не удалось связаться с сервером.";
+}
+
+async function loadAccount() {
   if (!hasAuthenticatedAccount()) {
     applyGuestUi();
     return null;
   }
 
-  if (!silent && accountProgressSummary) {
-    accountProgressSummary.textContent = "Загружаю данные из базы...";
-  }
+  const session = currentAccount;
+  const request = ++accountRefresh;
+  const isCurrent = () => currentAccount === session && request === accountRefresh;
 
   try {
-    const response = await apiFetch("/api/account", { cache: "no-store" });
-    const account = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      throw new Error(account.message || account.error || "Не удалось загрузить аккаунт");
+    const account = await fetchSessionData("/api/account");
+    if (!isCurrent()) {
+      return null;
     }
-
+    if (!hasAuthenticatedAccount(account) ||
+        Number(account.student.studentId) !== Number(session.student.studentId)) {
+      throw new SyntaxError();
+    }
     saveStoredAccount(account);
+    showSessionNotice("student");
     applyAccountToUi(account);
     return account;
   } catch (error) {
-    clearStoredAccount();
-    applyGuestUi("Сессия истекла. Войдите заново, чтобы увидеть личный прогресс.");
-
-    if (!silent) {
-      if (accountProgressSummary) {
-        accountProgressSummary.textContent = "Войдите заново, чтобы загрузить прогресс.";
-      }
-
-      if (accountCourseProgressList) {
-        accountCourseProgressList.innerHTML = `<div class="resource-empty">Не удалось загрузить аккаунт. Проверьте вход и работу API-сервера.</div>`;
-      }
+    if (!isCurrent()) {
+      return null;
     }
-
-    console.info("Аккаунт не загрузился.", error);
+    if (error.status === 401) {
+      clearStoredAccount();
+      applyGuestUi("Сессия истекла. Войдите заново, чтобы увидеть личный прогресс.");
+    } else {
+      showSessionNotice("student", `Кабинет ученика. ${sessionLoadMessage(error)} Отображаемые данные могут быть устаревшими.`);
+    }
     return null;
   }
 }
@@ -2826,12 +2998,23 @@ async function submitAuthForm(event, endpoint, pendingText, successText) {
       throw new Error(account.message || account.error || "Не удалось выполнить действие");
     }
 
+    latestShop = null;
+    studentShopRequest = null;
+    shopActions.student = null;
+    shopPreviewCodes.student = "";
     saveStoredAccount(account);
+    showSessionNotice("student");
     setAuthMode("student");
     applyAccountToUi(account);
     form.reset();
     setAuthStatus(successText, "success");
-    loadShop();
+    loadStreams();
+    if (shopLoginRequested) {
+      shopLoginRequested = false;
+      openPoints();
+    } else {
+      loadShop();
+    }
     loadMessages();
   } catch (error) {
     setAuthStatus(error.message || "Не удалось связаться с сервером.", "error");
@@ -3108,8 +3291,8 @@ function updateStaffWorkspaceHeader(pageName) {
   const staffShopItemsForRender = staffShopItems || [];
   const staffEquippedItems = staffShopItemsForRender.filter((item) => item.isEquipped);
 
-  if (staffShopItems) {
-    applySiteTheme(staffShopItems);
+  if (isStaffMode()) {
+    applySiteTheme(staffShopItemsForRender);
   }
 
   if (title) {
@@ -3124,12 +3307,13 @@ function updateStaffWorkspaceHeader(pageName) {
   }
 }
 
-function enterStaffMode(staff = currentStaff, pageName = "") {
+function enterStaffMode(staff = currentStaff, pageName = "", options) {
   if (!hasAuthenticatedStaff(staff)) {
     return;
   }
 
   currentStaff = staff;
+  syncMessageSession();
   ensureStaffShell();
   document.querySelector(".app")?.classList.add("is-staff-mode");
   applyStaffRoleClass(staff);
@@ -3146,13 +3330,17 @@ function enterStaffMode(staff = currentStaff, pageName = "") {
   const hashPage = location.hash.startsWith("#staff-") ? location.hash.replace("#staff-", "") : "";
   const fallbackPage = "messages";
   const requestedPage = pageName || hashPage || currentStaffPage || fallbackPage;
-  openStaffPage(requestedPage);
+  openStaffPage(requestedPage, options);
   loadStaffWorkspace({ silent: true });
 }
 
 function exitStaffMode() {
   document.querySelector(".app")?.classList.remove("is-staff-mode", "is-staff-admin", "is-staff-teacher", "is-staff-curator");
   latestStaffWorkspace = null;
+  staffWorkspaceRequest = null;
+  staffShopLoadError = "";
+  shopActions.staff = null;
+  shopPreviewCodes.staff = "";
   currentStaffPage = "messages";
 
   if (hasAuthenticatedAccount()) {
@@ -3161,13 +3349,18 @@ function exitStaffMode() {
     applyGuestUi();
   }
 
-  openAccount();
+  openAccount({ replace: true });
 }
 
-function openStaffPage(pageName = "messages") {
+function openStaffPage(pageName = "messages", options) {
   if (!hasAuthenticatedStaff()) {
     openAccount();
     return;
+  }
+
+  const isAllowedPage = getStaffNavItems().some((item) => item.page === pageName);
+  if (!isAllowedPage) {
+    pageName = "messages";
   }
 
   ensureStaffShell();
@@ -3175,19 +3368,18 @@ function openStaffPage(pageName = "messages") {
   setActiveStaffNav(pageName);
   updateStaffWorkspaceHeader(pageName);
 
-  if (pageName === "messages") {
-    showPage("messages");
-    setActiveNav("");
-    history.replaceState(null, "", "#staff-messages");
-    loadMessages(currentConversationId, { markRead: true });
-    return;
-  }
-
-  showPage("staff-workspace");
+  const page = pageName === "messages" ? "messages" : "staff-workspace";
+  showPage(page, `#staff-${pageName}`, options);
   setActiveNav("");
-  history.replaceState(null, "", `#staff-${pageName}`);
-  renderStaffPage(pageName);
-  cleanupStaffWorkspaceHeader();
+  if (pageName === "messages") {
+    loadMessages(currentConversationId, { markRead: true });
+  } else {
+    renderStaffPage(pageName);
+    cleanupStaffWorkspaceHeader();
+  }
+  if (!isAllowedPage) {
+    showRouteNotice("Этот раздел недоступен для вашей роли.");
+  }
 }
 
 async function loadStaffWorkspace({ silent = false } = {}) {
@@ -3195,6 +3387,14 @@ async function loadStaffWorkspace({ silent = false } = {}) {
     return null;
   }
 
+  const session = shopActionSession("staff");
+  const request = {};
+  staffWorkspaceRequest = request;
+  staffShopLoadError = "";
+  if (currentStaffPage === "points") {
+    renderStaffPage("points");
+  }
+  const isCurrent = () => staffWorkspaceRequest === request && session === shopActionSession("staff");
   ensureStaffShell();
 
   if (!silent) {
@@ -3202,27 +3402,34 @@ async function loadStaffWorkspace({ silent = false } = {}) {
   }
 
   try {
-    const response = await apiFetch("/api/staff/workspace", { cache: "no-store" });
-    const payload = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      if (response.status === 401) {
-        clearStoredStaff();
-        updateStaffSessionUi(null);
-        exitStaffMode();
-      }
-
-      throw new Error(payload.message || payload.error || "Рабочий кабинет не загрузился");
+    const payload = await fetchSessionData("/api/staff/workspace");
+    if (!isCurrent()) {
+      return null;
     }
-
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new SyntaxError();
+    }
     latestStaffWorkspace = payload;
+    showSessionNotice("workspace");
     setStaffWorkspaceStatus("", "");
     updateStaffWorkspaceHeader(currentStaffPage);
     renderGlobalNotifications();
     renderStaffPage(currentStaffPage);
     return payload;
   } catch (error) {
-    setStaffWorkspaceStatus(error.message || "Не удалось загрузить данные команды.", "error");
+    if (!isCurrent()) {
+      return null;
+    }
+    if (error.status === 401) {
+      expireStaffSession();
+    } else {
+      staffShopLoadError = sessionLoadMessage(error);
+      setStaffWorkspaceStatus(staffShopLoadError, "error");
+      showSessionNotice("workspace", `Кабинет команды. ${staffShopLoadError} Отображаемые данные могут быть устаревшими.`);
+      if (currentStaffPage === "points") {
+        renderStaffPage("points");
+      }
+    }
     return null;
   }
 }
@@ -3801,6 +4008,13 @@ function renderStaffMetricCards() {
   `;
 }
 
+function renderStaffShopRetry() {
+  return `<div class="resource-empty" role="status">
+    <p>${escapeHtml(staffShopLoadError)}</p>
+    <button class="submit-button" type="button" data-staff-shop-retry>Повторить</button>
+  </div>`;
+}
+
 function renderStaffPoints() {
   const shop = latestStaffWorkspace?.staffShop || { pointsTotal: 0, items: [] };
   const items = shop.items || [];
@@ -3819,12 +4033,6 @@ function renderStaffPoints() {
           <h3>${escapeHtml(getShopTypeLabel(slot))}</h3>
           ${sectionItems
             .map((item) => {
-              const buyLabel = getShopSlot(item.itemType) === "theme" ? "Купить и применить" : "Купить";
-              const action = item.isOwned
-                ? item.isEquipped
-                  ? `<button type="button" data-staff-shop-unequip="${escapeHtml(item.itemCode)}">Снять</button>`
-                  : `<button type="button" data-staff-shop-equip="${escapeHtml(item.itemCode)}">Надеть</button>`
-                : `<button type="button" data-staff-shop-buy="${escapeHtml(item.itemCode)}">${escapeHtml(buyLabel)}</button>`;
               return `
                 <article class="shop-item"${getShopItemAttrs(item)}>
                   ${renderShopItemPreview(item, equippedItems)}
@@ -3838,7 +4046,7 @@ function renderStaffPoints() {
                       ${item.isOwned ? `<span class="resource-chip is-green">${item.isEquipped ? "Надето" : "Куплено"}</span>` : ""}
                     </div>
                   </div>
-                  <div class="shop-item__actions">${action}</div>
+                  ${renderShopActions(renderItemShopButton(item, "staff-shop"), `item:${item.itemCode}`, item)}
                 </article>
               `;
             })
@@ -3856,12 +4064,17 @@ function renderStaffPoints() {
         <span>Баланс</span>
         <strong>${escapeHtml(formatNumber(shop.pointsTotal || 0))}</strong>
       </div>
+      ${staffShopLoadError ? renderStaffShopRetry() : ""}
       <div class="staff-shop-layout">
         <div class="capybara-stage staff-capybara-stage" data-scene="${escapeHtml(staffPetScene)}" aria-label="Пиксельный питомец команды">
           ${renderPixelPetMarkup(equippedItems, { wrapperClass: "staff-shop-pet", petClass: "staff-shop-pet__pet" })}
         </div>
         <div class="shop-items-list staff-shop-list">
           ${renderShopSectionTabs(currentStaffShopSection, "data-staff-shop-section", { includeBadges: false })}
+          ${currentStaffShopSection === "library_style" ? `<section class="shop-section shop-library-preview-section">
+            <h3>Предпросмотр библиотеки</h3>
+            ${renderLibraryReaderMarkup(equippedItems)}
+          </section>` : ""}
           ${items.length ? sections || `<div class="resource-empty">В этом разделе пока нет предметов.</div>` : renderStaffEmpty("Предметы магазина пока не загрузились.")}
         </div>
       </div>
@@ -6982,7 +7195,9 @@ function renderStaffPage(pageName = currentStaffPage) {
   }
 
   if (!latestStaffWorkspace) {
-    content.innerHTML = renderLoadingCards("Загружаю рабочие данные команды из базы...", 4);
+    content.innerHTML = pageName === "points" && staffShopLoadError
+      ? renderStaffShopRetry()
+      : renderLoadingCards("Загружаю рабочие данные команды из базы...", 4);
     return;
   }
 
@@ -7022,6 +7237,9 @@ function renderStaffPage(pageName = currentStaffPage) {
 
   if (pageName === "points") {
     content.innerHTML = renderStaffPoints();
+    const list = content.querySelector(".staff-shop-list");
+    syncShopActions(list, "staff");
+    syncShopPreview(list, "staff", latestStaffWorkspace.staffShop?.items || []);
     return;
   }
 
@@ -7150,11 +7368,15 @@ async function submitStaffLogin(event) {
     }
 
     saveStoredStaff(staff);
+    showSessionNotice("staff");
+    showSessionNotice("workspace");
     setAuthMode("staff");
     updateStaffSessionUi(staff);
     form.reset();
     setStaffAuthStatus("Вход команды выполнен.", "success");
-    enterStaffMode(staff, "messages");
+    const page = shopLoginRequested ? "points" : "messages";
+    shopLoginRequested = false;
+    enterStaffMode(staff, page);
   } catch (error) {
     setStaffAuthStatus(error.message || "Не удалось связаться с сервером.", "error");
   } finally {
@@ -7164,42 +7386,126 @@ async function submitStaffLogin(event) {
   }
 }
 
+function expireStaffSession() {
+  clearStoredStaff();
+  updateStaffSessionUi(null);
+  if (isStaffMode()) {
+    exitStaffMode();
+  }
+  setStaffAuthStatus("Сессия команды истекла. Войдите заново.", "error");
+}
+
 async function loadStaffMe() {
   if (!hasAuthenticatedStaff()) {
     updateStaffSessionUi(null);
     return null;
   }
 
+  const session = currentStaff;
+  const request = ++staffRefresh;
+  const isCurrent = () => currentStaff === session && request === staffRefresh;
+
   try {
-    const response = await apiFetch("/api/staff/me", { cache: "no-store" });
-    const staff = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      throw new Error(staff.message || staff.error || "Сессия команды истекла");
+    const staff = await fetchSessionData("/api/staff/me");
+    if (!isCurrent()) {
+      return null;
     }
-
+    if (!hasAuthenticatedStaff(staff) || Number(staff.staff.staffId) !== Number(session.staff.staffId)) {
+      throw new SyntaxError();
+    }
+    const roleChanged = getStaffProfile(session).role !== getStaffProfile(staff).role;
     saveStoredStaff(staff);
+    showSessionNotice("staff");
     updateStaffSessionUi(staff);
-    enterStaffMode(staff);
+    if (roleChanged || !isStaffMode()) {
+      enterStaffMode(staff, "", { replace: true });
+    }
     return staff;
   } catch (error) {
-    clearStoredStaff();
-    updateStaffSessionUi(null);
-    if (document.querySelector(".app")?.classList.contains("is-staff-mode")) {
-      exitStaffMode();
+    if (!isCurrent()) {
+      return null;
     }
-    setStaffAuthStatus("Войдите в команду заново.", "error");
+    if (error.status === 401) {
+      expireStaffSession();
+    } else {
+      showSessionNotice("staff", `Кабинет команды. ${sessionLoadMessage(error)} Отображаемые данные могут быть устаревшими.`);
+    }
     return null;
   }
 }
 
-function setMessageStatus(message, type = "") {
-  if (!messageStatus) {
-    return;
+function setMessageStatus(message, type = "", canRetry = false) {
+  if (messageStatus) {
+    messageStatus.textContent = message;
+    messageStatus.className = `application-status${type ? ` is-${type}` : ""}`;
   }
+  messageRetryButton?.classList.toggle("is-hidden", !canRetry);
+}
 
-  messageStatus.textContent = message;
-  messageStatus.className = `application-status${type ? ` is-${type}` : ""}`;
+function getMessageSession() {
+  if (hasAuthenticatedStaff()) {
+    const { role, staffId, authToken } = currentStaff.staff;
+    return JSON.stringify([role, Number(staffId), authToken]);
+  }
+  return hasAuthenticatedAccount()
+    ? JSON.stringify(["Student", getCurrentStudentId(), getCurrentAuthToken()])
+    : "";
+}
+
+function resetMessageView() {
+  messageLoad?.abort();
+  messageLoad = null;
+  messageSelection += 1;
+  latestMessages = null;
+  currentConversationId = null;
+  currentMessageTab = "";
+  messageTabLockedByUser = false;
+  messageStartModalOpen = false;
+  messageDrafts.clear();
+  messageSends.clear();
+  if (messageTextInput) {
+    messageTextInput.value = "";
+  }
+  messageDraftKey = "";
+  setMessageStatus("", "");
+  renderMessages(null);
+}
+
+function syncMessageSession() {
+  const session = getMessageSession();
+  if (session !== messageSession) {
+    messageSession = session;
+    resetMessageView();
+  }
+  return session;
+}
+
+function captureMessageSelection() {
+  const session = syncMessageSession();
+  const selection = messageSelection;
+  return () => getMessageSession() === session && messageSelection === selection;
+}
+
+function renderMessageComposer(active) {
+  const key = active ? String(currentConversationId) : "";
+  if (messageTextInput) {
+    if (messageDraftKey !== key) {
+      messageTextInput.value = messageDrafts.get(key)?.text || "";
+    }
+    messageTextInput.disabled = !active;
+  }
+  messageDraftKey = key;
+  if (messageEmojiToggle) {
+    messageEmojiToggle.disabled = !active;
+  }
+  const send = messageSends.get(key);
+  if (messageSubmitButton) {
+    messageSubmitButton.disabled = !active || send?.type === "pending";
+  }
+  if (messageSendStatus) {
+    messageSendStatus.textContent = send?.text || "";
+    messageSendStatus.className = `application-status${send ? ` is-${send.type}` : ""}`;
+  }
 }
 
 function getMessageActor() {
@@ -7808,10 +8114,10 @@ function renderStudentFriendsPanel(friendState = null, actor = getMessageActor()
 }
 
 function renderMessages(payload) {
-  latestMessages = payload;
   const actor = getMessageActor();
   const conversations = payload?.conversations || [];
-  const messages = payload?.messages || [];
+  const hasThread = String(payload?.activeConversationId ?? "") === String(currentConversationId ?? "");
+  const messages = hasThread ? payload?.messages || [] : [];
   const recipients = payload?.recipients || [];
   const tabs = getMessageTabs(recipients, conversations, actor);
   const unreadTotal =
@@ -7828,9 +8134,7 @@ function renderMessages(payload) {
   if (!actor) {
     currentConversationId = null;
     setMessageEmojiPickerOpen(false);
-    messageForm?.querySelectorAll("textarea, button[type='submit'], [data-message-emoji-toggle]").forEach((control) => {
-      control.disabled = true;
-    });
+    renderMessageComposer(false);
 
     if (messageThreadRole) {
       messageThreadRole.textContent = "Чат";
@@ -7851,7 +8155,6 @@ function renderMessages(payload) {
     return;
   }
 
-  currentConversationId = payload?.activeConversationId || conversations[0]?.conversationId || currentConversationId;
   const activeConversation = conversations.find((conversation) => String(conversation.conversationId) === String(currentConversationId));
   const activeConversationTab = activeConversation ? getConversationTab(activeConversation, actor) : "";
 
@@ -7900,9 +8203,7 @@ function renderMessages(payload) {
     setMessageEmojiPickerOpen(false);
   }
 
-  messageForm?.querySelectorAll("textarea, button[type='submit'], [data-message-emoji-toggle]").forEach((control) => {
-    control.disabled = !actor || !activeConversationVisible;
-  });
+  renderMessageComposer(activeConversationVisible);
 
   if (!activeConversationVisible) {
     messageList.innerHTML = `<div class="resource-empty">Выберите чат во вкладке «${escapeHtml(getMessageTabMeta(currentMessageTab).label)}» или создайте новый.</div>`;
@@ -7910,7 +8211,8 @@ function renderMessages(payload) {
   }
 
   if (messages.length === 0) {
-    messageList.innerHTML = `<div class="resource-empty">В этом чате пока нет сообщений.</div>`;
+    const emptyText = hasThread ? "В этом чате пока нет сообщений." : "Переписка пока не загружена.";
+    messageList.innerHTML = `<div class="resource-empty">${emptyText}</div>`;
     return;
   }
 
@@ -7945,49 +8247,101 @@ function isMessagesPageVisible() {
 }
 
 async function loadMessages(conversationId = currentConversationId, options = {}) {
-  const actor = getMessageActor();
-
-  if (!actor) {
-    currentConversationId = null;
-    renderMessages({ conversations: [], messages: [] });
+  const sessionChanged = messageSession !== getMessageSession();
+  const session = syncMessageSession();
+  if (!session) {
+    renderMessages(null);
     setMessageStatus("Войдите как ученик или сотрудник команды.", "error");
     return null;
   }
-
-  setMessageStatus("Загружаю сообщения...", "pending");
-  if (conversationList) {
-    conversationList.innerHTML = renderLoadingCards("Загружаю чаты...", 3);
+  if (sessionChanged) {
+    conversationId = null;
   }
-  if (messageList) {
-    messageList.innerHTML = renderLoadingCards("Загружаю переписку...", 2);
+
+  messageLoad?.abort();
+  const request = new AbortController();
+  messageLoad = request;
+  const isCurrent = () => messageLoad === request && getMessageSession() === session;
+  setMessageStatus("Загружаю сообщения...", "pending");
+  if (!latestMessages) {
+    if (conversationList) {
+      conversationList.innerHTML = renderLoadingCards("Загружаю чаты...", 3);
+    }
+    if (messageList) {
+      messageList.innerHTML = renderLoadingCards("Загружаю переписку...", 2);
+    }
+  } else if (messageDraftKey !== String(conversationId ?? "")) {
+    renderMessages(latestMessages);
   }
 
   try {
     const query = new URLSearchParams();
-    const shouldMarkRead = options.markRead ?? isMessagesPageVisible();
-
     if (conversationId) {
       query.set("conversationId", conversationId);
     }
-
-    if (shouldMarkRead) {
+    if (options.markRead ?? isMessagesPageVisible()) {
       query.set("markRead", "1");
     }
 
-    const queryText = query.toString() ? `?${query.toString()}` : "";
-    const response = await apiFetch(`/api/messages${queryText}`, { cache: "no-store" });
-    const payload = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      throw new Error(payload.message || payload.error || "Сообщения не загрузились");
+    const queryText = query.size ? `?${query}` : "";
+    const response = await apiFetch(`/api/messages${queryText}`, {
+      cache: "no-store",
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(MESSAGE_TIMEOUT_MS)]),
+    });
+    if (!isCurrent()) {
+      return null;
+    }
+    if (response.status === 401) {
+      // Let the account endpoints reconcile the session as they do elsewhere.
+      void (hasAuthenticatedStaff() ? loadStaffMe() : loadAccount());
+      resetMessageView();
+      setMessageStatus("Доступ к сообщениям недоступен. Проверьте вход и повторите.", "error", true);
+      return null;
+    }
+    if (response.status === 403) {
+      messageSelection += 1;
+      latestMessages = null;
+      messageStartModalOpen = false;
+      renderMessages(null);
+      setMessageStatus("Доступ к сообщениям недоступен. Повторите, когда доступ восстановится.", "error", true);
+      return null;
+    }
+    const payload = await response.json();
+    if (!isCurrent()) {
+      return null;
+    }
+    if (!response.ok || !Array.isArray(payload?.conversations) || !Array.isArray(payload.messages) ||
+        !Array.isArray(payload.recipients) ||
+        !payload.conversations.every((chat) => chat?.conversationId != null) ||
+        !payload.messages.every((message) => typeof message?.messageText === "string") ||
+        (payload.activeConversationId == null
+          ? payload.conversations.length !== 0 || payload.messages.length !== 0
+          : !payload.conversations.some((chat) => String(chat?.conversationId) === String(payload.activeConversationId)))) {
+      throw new Error("Не удалось загрузить сообщения.");
     }
 
+    latestMessages = payload;
+    currentConversationId = payload.activeConversationId ?? null;
     renderMessages(payload);
     setMessageStatus("", "");
     return payload;
-  } catch (error) {
-    setMessageStatus(error.message || "Не удалось загрузить сообщения.", "error");
+  } catch {
+    if (isCurrent()) {
+      if (!latestMessages) {
+        if (conversationList) {
+          conversationList.innerHTML = '<div class="resource-empty">Чаты не загрузились.</div>';
+        }
+        if (messageList) {
+          messageList.innerHTML = '<div class="resource-empty">Переписка не загрузилась.</div>';
+        }
+      }
+      setMessageStatus("Не удалось загрузить сообщения.", "error", true);
+    }
     return null;
+  } finally {
+    if (messageLoad === request) {
+      messageLoad = null;
+    }
   }
 }
 
@@ -8086,6 +8440,8 @@ async function startMessageConversation(form) {
 
   setMessageStatus("Создаю чат...", "pending");
 
+  const isCurrent = captureMessageSelection();
+
   try {
     const response = await apiFetch("/api/messages/start", {
       method: "POST",
@@ -8096,17 +8452,27 @@ async function startMessageConversation(form) {
     });
     const result = await response.json().catch(() => ({}));
 
+    if (!isCurrent()) {
+      return;
+    }
+
     if (!response.ok) {
       throw new Error(result.message || result.error || "Не удалось создать чат");
     }
 
+    messageSelection += 1;
     currentConversationId = result.activeConversationId;
     currentMessageTab = getRecipientTab({ targetRole }, getMessageActor());
     messageTabLockedByUser = false;
     messageStartModalOpen = false;
-    await loadMessages(currentConversationId, { markRead: true });
-    setMessageStatus("Чат открыт.", "success");
+    const stillSelected = captureMessageSelection();
+    if (await loadMessages(currentConversationId, { markRead: true }) && stillSelected()) {
+      setMessageStatus("Чат открыт.", "success");
+    }
   } catch (error) {
+    if (!isCurrent()) {
+      return;
+    }
     setMessageStatus(error.message || "Не удалось создать чат.", "error");
   } finally {
     if (button) {
@@ -8122,6 +8488,8 @@ async function startStudentFriendChat(friendId) {
 
   setMessageStatus("Открываю чат с другом...", "pending");
 
+  const isCurrent = captureMessageSelection();
+
   try {
     const response = await apiFetch("/api/messages/start", {
       method: "POST",
@@ -8132,19 +8500,28 @@ async function startStudentFriendChat(friendId) {
     });
     const result = await response.json().catch(() => ({}));
 
+    if (!isCurrent()) {
+      return;
+    }
+
     if (!response.ok) {
       throw new Error(result.message || result.error || "Не удалось открыть чат с другом.");
     }
 
+    messageSelection += 1;
     currentConversationId = result.activeConversationId;
     currentMessageTab = "friends";
     messageTabLockedByUser = false;
-    showPage("messages");
+    showPage("messages", "#messages");
     setActiveNav("messages");
-    history.replaceState(null, "", "#messages");
-    await loadMessages(currentConversationId, { markRead: true });
-    setMessageStatus("Чат с другом открыт.", "success");
+    const stillSelected = captureMessageSelection();
+    if (await loadMessages(currentConversationId, { markRead: true }) && stillSelected()) {
+      setMessageStatus("Чат с другом открыт.", "success");
+    }
   } catch (error) {
+    if (!isCurrent()) {
+      return;
+    }
     setMessageStatus(error.message || "Не удалось открыть чат с другом.", "error");
   }
 }
@@ -8176,6 +8553,8 @@ async function startCurrentCourseCuratorChat() {
     detailCuratorButton.disabled = true;
   }
 
+  const isCurrent = captureMessageSelection();
+
   try {
     const response = await apiFetch("/api/messages/start", {
       method: "POST",
@@ -8186,17 +8565,27 @@ async function startCurrentCourseCuratorChat() {
     });
     const result = await response.json().catch(() => ({}));
 
+    if (!isCurrent()) {
+      return;
+    }
+
     if (!response.ok) {
       throw new Error(result.message || result.error || "Не удалось открыть чат с куратором.");
     }
 
+    messageSelection += 1;
     currentConversationId = result.activeConversationId;
     currentMessageTab = "curators";
     messageTabLockedByUser = false;
     openMessages();
-    await loadMessages(currentConversationId, { markRead: true });
-    setMessageStatus(`Чат с куратором ${curator.curatorName || ""} открыт.`, "success");
+    const stillSelected = captureMessageSelection();
+    if (await loadMessages(currentConversationId, { markRead: true }) && stillSelected()) {
+      setMessageStatus(`Чат с куратором ${curator.curatorName || ""} открыт.`, "success");
+    }
   } catch (error) {
+    if (!isCurrent()) {
+      return;
+    }
     setAuthStatus(error.message || "Не удалось открыть чат с куратором.", "error");
   } finally {
     updateCourseCuratorPanel();
@@ -8205,6 +8594,8 @@ async function startCurrentCourseCuratorChat() {
 
 async function sendFriendAction(endpoint, payload = {}) {
   setMessageStatus("Обновляю друзей...", "pending");
+
+  const isCurrent = captureMessageSelection();
 
   try {
     const response = await apiFetch(endpoint, {
@@ -8215,6 +8606,10 @@ async function sendFriendAction(endpoint, payload = {}) {
       body: JSON.stringify(payload),
     });
     const result = await response.json().catch(() => ({}));
+
+    if (!isCurrent()) {
+      return;
+    }
 
     if (!response.ok) {
       throw new Error(result.message || result.error || "Не удалось обновить друзей.");
@@ -8234,9 +8629,14 @@ async function sendFriendAction(endpoint, payload = {}) {
       renderAccountFriends(nextFriendState);
     }
 
-    await Promise.allSettled([loadMessages(currentConversationId), loadAccountFriends()]);
-    setMessageStatus(result.message || "Друзья обновлены.", "success");
+    const [messages] = await Promise.allSettled([loadMessages(currentConversationId), loadAccountFriends()]);
+    if (isCurrent() && messages.status === "fulfilled" && messages.value) {
+      setMessageStatus(result.message || "Друзья обновлены.", "success");
+    }
   } catch (error) {
+    if (!isCurrent()) {
+      return;
+    }
     setMessageStatus(error.message || "Не удалось обновить друзей.", "error");
   }
 }
@@ -8244,53 +8644,68 @@ async function sendFriendAction(endpoint, payload = {}) {
 async function submitMessage(event) {
   event.preventDefault();
 
-  const actor = getMessageActor();
-
-  if (!actor) {
-    setMessageStatus("Сначала войдите в аккаунт ученика или команды.", "error");
+  const session = syncMessageSession();
+  const key = messageDraftKey;
+  if (!session || !key || !messageTextInput || messageTextInput.disabled || messageSends.get(key)?.type === "pending") {
     return;
   }
 
-  const form = event.currentTarget;
-  const submitButton = form.querySelector("button[type='submit']");
-  const payload = Object.fromEntries(new FormData(form).entries());
-  payload.conversationId = currentConversationId;
-
-  if (!String(payload.messageText || "").trim()) {
-    setMessageStatus("Введите сообщение.", "error");
-    form.querySelector("[name='messageText']")?.focus();
+  const text = messageTextInput.value;
+  if (!text.trim()) {
+    messageSends.set(key, { text: "Введите сообщение.", type: "error" });
+    renderMessageComposer(true);
+    messageTextInput.focus();
     return;
   }
 
-  if (submitButton) {
-    submitButton.disabled = true;
-  }
+  const draft = messageDrafts.get(key)?.text === text ? messageDrafts.get(key) : { text };
+  messageDrafts.set(key, draft);
+  const pending = { text: "Отправляю сообщение...", type: "pending" };
+  messageSends.set(key, pending);
+  renderMessageComposer(true);
 
-  setMessageStatus("Отправляю сообщение...", "pending");
-
+  let status = {
+    text: "Доставка не подтверждена. Проверьте переписку перед повторной отправкой.",
+    type: "error",
+  };
+  let sent = false;
   try {
     const response = await apiFetch("/api/messages", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversationId: key, messageText: text }),
+      signal: AbortSignal.timeout(MESSAGE_TIMEOUT_MS),
     });
-    const result = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      throw new Error(result.message || result.error || "Сообщение не отправлено");
+    if (response.status >= 400 && response.status < 500) {
+      status = { text: "Сообщение отклонено. Черновик сохранён.", type: "error" };
+    } else if (response.ok) {
+      const result = await response.json();
+      sent = result?.ok === true && String(result.activeConversationId) === key;
     }
+  } catch {
+    // A failed connection or response cannot confirm whether the server saved the message.
+  }
 
-    form.reset();
-    setMessageEmojiPickerOpen(false);
-    setMessageStatus("Сообщение отправлено.", "success");
-    await loadMessages(result.activeConversationId || currentConversationId);
-  } catch (error) {
-    setMessageStatus(error.message || "Не удалось отправить сообщение.", "error");
-  } finally {
-    if (submitButton) {
-      submitButton.disabled = false;
+  if (getMessageSession() !== session || messageSends.get(key) !== pending) {
+    return;
+  }
+
+  if (sent) {
+    status = { text: "Сообщение отправлено.", type: "success" };
+    if (messageDrafts.get(key) === draft) {
+      messageDrafts.delete(key);
+      if (messageDraftKey === key) {
+        messageTextInput.value = "";
+        setMessageEmojiPickerOpen(false);
+      }
+    }
+  }
+  messageSends.set(key, status);
+
+  if (messageDraftKey === key) {
+    renderMessageComposer(true);
+    if (sent) {
+      await loadMessages(currentConversationId);
     }
   }
 }
@@ -8386,6 +8801,10 @@ async function loadLessonsFromApi(courseKey) {
     cache: "no-store",
   });
 
+  if (response.status === 404) {
+    return null;
+  }
+
   if (!response.ok) {
     throw new Error(`Не удалось получить уроки: ${response.status}`);
   }
@@ -8443,6 +8862,7 @@ function normalizeStream(rawStream) {
     endsAt: rawStream.endsAt ?? rawStream.Ends_At ?? null,
     streamLink: rawStream.streamLink ?? rawStream.Stream_Link ?? "",
     recordLink: rawStream.recordLink ?? rawStream.Record_Link ?? "",
+    enrollmentStatus: rawStream.enrollmentStatus ?? null,
     status: rawStream.status ?? rawStream.Status ?? "Planned",
   };
 }
@@ -8513,6 +8933,13 @@ function formatRelativeEventTime(milliseconds) {
   return `через ${Math.round(hours / 24)} дн`;
 }
 
+function getCourseAccessMessage(enrollmentStatus) {
+  if (enrollmentStatus === "Paused") {
+    return "Доступ к курсу приостановлен";
+  }
+  return hasAuthenticatedAccount() ? "Получите доступ к курсу" : "Войдите в аккаунт";
+}
+
 function getEventStatusMeta(eventItem = {}) {
   const now = Date.now();
   const start = new Date(eventItem.startsAt || "");
@@ -8567,7 +8994,10 @@ async function loadStudentCallsFromApi() {
 }
 
 function getFallbackStreams(courseKey = "") {
-  return fallbackStreams.map(normalizeStream).filter((stream) => !courseKey || stream.courseSlug === courseKey);
+  return fallbackStreams
+    .map(normalizeStream)
+    .filter((stream) => !courseKey || stream.courseSlug === courseKey)
+    .map((stream) => ({ ...stream, streamLink: "", recordLink: "" }));
 }
 
 function formatStreamDate(value) {
@@ -8628,7 +9058,9 @@ function renderStreamCards(target, streams, { limit = 0, emptyText = "Ближа
       const link = isCall ? eventItem.callLink : eventItem.streamLink;
       const icon = isCall ? "#icon-user" : "#icon-broadcast";
       const actionText = isCall ? "Перейти к созвону" : "Открыть";
-      const disabledText = isCall ? "Ссылка скоро" : "Ссылка скоро";
+      const disabledText = isCall || eventItem.enrollmentStatus === "Active"
+        ? "Ссылка скоро"
+        : getCourseAccessMessage(eventItem.enrollmentStatus);
       const action = link
         ? `<a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer"><svg><use href="${icon}" /></svg>${actionText}</a>`
         : `<button type="button" disabled><svg><use href="#icon-clock" /></svg>${disabledText}</button>`;
@@ -8638,7 +9070,7 @@ function renderStreamCards(target, streams, { limit = 0, emptyText = "Ближа
         : getCourseThemeKey(eventItem.courseSlug || eventItem.courseKey || eventItem.courseId || currentCourseKey, eventItem.courseTitle || eventItem.streamTitle || eventItem.lessonTitle || "");
       const themeAttr = themeKey ? ` data-course-theme="${escapeHtml(themeKey)}"` : "";
       const chatAction =
-        !isCall && eventItem.streamId
+        !isCall && eventItem.streamId && eventItem.enrollmentStatus === "Active"
           ? `<button type="button" data-open-stream-chat="${escapeHtml(eventItem.streamId)}"><svg><use href="#icon-message" /></svg>Чат</button>`
           : "";
 
@@ -8781,8 +9213,11 @@ async function openStreamChat(streamId) {
     return;
   }
 
+  const authToken = getCurrentAuthToken();
   activeStreamChatId = streamId;
   const modal = ensureStreamChatModal();
+  modal.querySelector("#stream-chat-messages").replaceChildren();
+  modal.querySelector("#stream-chat-form").classList.add("is-hidden");
   modal.classList.remove("is-hidden");
   setStreamChatStatus("Загружаю чат...", "pending");
 
@@ -8794,10 +9229,15 @@ async function openStreamChat(streamId) {
       throw new Error(payload.message || payload.error || "Не удалось загрузить чат трансляции.");
     }
 
-    renderStreamChat(payload);
-    setStreamChatStatus("", "");
+    if (authToken === getCurrentAuthToken() && activeStreamChatId === streamId) {
+      renderStreamChat(payload);
+      modal.querySelector("#stream-chat-form").classList.remove("is-hidden");
+      setStreamChatStatus("", "");
+    }
   } catch (error) {
-    setStreamChatStatus(error.message || "Не удалось загрузить чат трансляции.", "error");
+    if (authToken === getCurrentAuthToken() && activeStreamChatId === streamId) {
+      setStreamChatStatus(error.message || "Не удалось загрузить чат трансляции.", "error");
+    }
   }
 }
 
@@ -8813,6 +9253,8 @@ async function submitStreamChatMessage(event) {
     return;
   }
 
+  const streamId = activeStreamChatId;
+  const authToken = getCurrentAuthToken();
   const form = event.currentTarget;
   const payload = Object.fromEntries(new FormData(form).entries());
   const button = form.querySelector("button[type='submit']");
@@ -8827,7 +9269,7 @@ async function submitStreamChatMessage(event) {
   }
 
   try {
-    const response = await apiFetch(`/api/streams/${encodeURIComponent(activeStreamChatId)}/chat`, {
+    const response = await apiFetch(`/api/streams/${encodeURIComponent(streamId)}/chat`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -8840,10 +9282,14 @@ async function submitStreamChatMessage(event) {
       throw new Error(result.message || result.error || "Не удалось отправить сообщение.");
     }
 
-    form.reset();
-    await openStreamChat(activeStreamChatId);
+    if (authToken === getCurrentAuthToken() && activeStreamChatId === streamId) {
+      form.reset();
+      await openStreamChat(streamId);
+    }
   } catch (error) {
-    setStreamChatStatus(error.message || "Не удалось отправить сообщение.", "error");
+    if (authToken === getCurrentAuthToken() && activeStreamChatId === streamId) {
+      setStreamChatStatus(error.message || "Не удалось отправить сообщение.", "error");
+    }
   } finally {
     if (button) {
       button.disabled = false;
@@ -8852,6 +9298,8 @@ async function submitStreamChatMessage(event) {
 }
 
 async function loadStreamsUncached(courseKey = "") {
+  const authToken = getCurrentAuthToken();
+  const loadId = courseLoadId;
   let streams = [];
 
   try {
@@ -8861,6 +9309,9 @@ async function loadStreamsUncached(courseKey = "") {
     console.info("Трансляции из базы не загружены, показано запасное расписание.", error);
   }
 
+  if (authToken !== getCurrentAuthToken() || (courseKey && !isCourseLoadCurrent(loadId, authToken))) {
+    return [];
+  }
   streams = sortUpcomingEvents(streams);
 
   if (courseKey) {
@@ -8887,6 +9338,9 @@ async function loadStreamsUncached(courseKey = "") {
     console.info("Созвоны ученика не загружены.", error);
   }
 
+  if (authToken !== getCurrentAuthToken()) {
+    return streams;
+  }
   latestStudentCalls = studentCalls;
   renderStreamCards(studyStreamList, sortStudyUpcomingEvents([...streams, ...studentCalls]), {
     limit: 4,
@@ -8897,7 +9351,11 @@ async function loadStreamsUncached(courseKey = "") {
 }
 
 async function loadStreams(courseKey = "") {
-  const cacheKey = String(courseKey || "global");
+  if (courseKey && (courseKey !== currentCourseKey || !courseLoadStatus.hidden)) {
+    return [];
+  }
+
+  const cacheKey = JSON.stringify([courseKey, getCurrentAuthToken(), courseKey ? courseLoadId : null]);
 
   if (streamLoadPromises.has(cacheKey)) {
     return streamLoadPromises.get(cacheKey);
@@ -8947,10 +9405,6 @@ function startStreamStatusRefresh() {
       loadStreams(currentCourseKey);
     }
   }, 60 * 1000);
-}
-
-function getFallbackLessons(courseKey) {
-  return (fallbackLessons[courseKey] || fallbackLessons.math).map(normalizeLesson);
 }
 
 function getFallbackNotesLibrary() {
@@ -9911,13 +10365,13 @@ function applyLessonAccessRules(lessons, courseAccess = null) {
     return lessons;
   }
 
-  const lockReason = hasAuthenticatedAccount() ? "purchase" : "login";
+  const accessMessage = getCourseAccessMessage(courseAccess?.enrollmentStatus);
 
-  return lessons.map((lesson, index) => ({
+  return lessons.map((lesson) => ({
     ...lesson,
-    isPreviewLesson: index === 0,
-    isPreviewLocked: index > 0,
-    previewLockReason: index > 0 ? lockReason : "",
+    isPreviewLesson: Number(lesson.lessonNumber) === 1,
+    isPreviewLocked: Number(lesson.lessonNumber) !== 1,
+    accessMessage,
     homeworkAccessLocked: true,
     homeworkAssignmentId: null,
     homeworkTemplateId: null,
@@ -9925,8 +10379,10 @@ function applyLessonAccessRules(lessons, courseAccess = null) {
     homeworkDescription: "",
     homeworkTaskUrl: null,
     homeworkUrl: null,
-    homeworkReviewUrl: index === 0 ? lesson.homeworkReviewUrl : null,
-    homeworkReviewHomeworkUrl: index === 0 ? lesson.homeworkReviewHomeworkUrl : null,
+    homeworkReviewUrl: null,
+    homeworkReviewHomeworkUrl: null,
+    videoUrl: Number(lesson.lessonNumber) === 1 ? lesson.videoUrl : null,
+    notesUrl: Number(lesson.lessonNumber) === 1 ? lesson.notesUrl : null,
     homeworkStatus: "Assigned",
     homeworkSubmissionId: null,
     submittedHomeworkUrl: null,
@@ -9956,7 +10412,7 @@ function applyLessonAccessRules(lessons, courseAccess = null) {
 function renderLessonRow(lesson) {
   const lessonStatus = getLessonLearningStatus(lesson);
   const meta = lesson.isPreviewLocked
-    ? { label: "Нужен доступ к курсу", className: "status-soon", icon: "#icon-lock" }
+    ? { label: lesson.accessMessage, className: "status-soon", icon: "#icon-lock" }
     : statusMeta[lessonStatus] || statusMeta.Open;
   const isAnnouncementOnly = lessonStatus === "Announcement" && !lesson.videoUrl;
   const numberClass = lessonStatus === "Done" ? "is-done" : isAnnouncementOnly ? "is-muted" : "";
@@ -9964,7 +10420,7 @@ function renderLessonRow(lesson) {
   const reviewButtons = [];
 
   if (lesson.isPreviewLocked) {
-    const lockedTitle = "Урок откроется после получения доступа к курсу";
+    const lockedTitle = lesson.accessMessage;
 
     actionButtons.push(`
       <button type="button" disabled title="${escapeHtml(lockedTitle)}">
@@ -10023,7 +10479,7 @@ function renderLessonRow(lesson) {
     const latestGrade = renderLessonHomeworkGrade(lesson);
 
     if (lesson.homeworkAccessLocked) {
-      const homeworkTitle = hasAuthenticatedAccount() ? "Домашнее задание откроется после покупки курса" : "Войдите и получите доступ к курсу, чтобы сдавать ДЗ";
+      const homeworkTitle = lesson.accessMessage;
       actionButtons.push(`
         <button class="button-yellow" type="button" disabled title="${escapeHtml(homeworkTitle)}">
           <svg><use href="#icon-upload" /></svg>ДЗ
@@ -10058,7 +10514,7 @@ function renderLessonRow(lesson) {
   const themeKey = getCourseThemeKey();
 
   return `
-    <article class="lesson-row" data-course-theme="${escapeHtml(themeKey)}">
+    <article class="lesson-row" data-course-theme="${escapeHtml(themeKey)}"${lesson.isPreviewLesson ? " data-preview-lesson" : ""}>
       <span class="lesson-number ${numberClass}">${escapeHtml(lesson.lessonNumber)}</span>
       <div class="lesson-copy">
         <h3>Урок ${escapeHtml(lesson.lessonNumber)}. ${escapeHtml(lesson.lessonTitle)}</h3>
@@ -10076,7 +10532,9 @@ function renderLessonRow(lesson) {
 }
 
 function renderLessons(lessons) {
-  lessonList.innerHTML = lessons.map(renderLessonRow).join("");
+  lessonList.innerHTML = lessons.length
+    ? lessons.map(renderLessonRow).join("")
+    : '<div class="resource-empty">Уроки для этого курса пока не добавлены.</div>';
 }
 
 function getHomeworkListScoreMeta(lesson, lessonStatus, effectiveStatus) {
@@ -10397,7 +10855,7 @@ async function submitHomeworkLink(lessonKey, form) {
 
     renderCourseData(currentLessons);
     setCourseView(currentCourseView);
-    await loadAccount({ silent: true });
+    await loadAccount();
     openHomeworkModal(getLessonKey(lesson));
     setHomeworkSubmitStatus("Ссылка сохранена. ДЗ отправлено на проверку.", "success");
   } catch (error) {
@@ -10494,7 +10952,7 @@ async function submitCorrectionLink(lessonKey, form) {
     lesson.isCompleted = false;
 
     renderCourseData(currentLessons);
-    await loadAccount({ silent: true });
+    await loadAccount();
     openHomeworkModal(getLessonKey(lesson));
     setCorrectionSubmitStatus("Работа над ошибками отправлена на проверку.", "success");
   } catch (error) {
@@ -10573,7 +11031,7 @@ async function submitReviewHomeworkLink(lessonKey, form) {
     lesson.isCompleted = false;
 
     renderCourseData(currentLessons);
-    await loadAccount({ silent: true });
+    await loadAccount();
     openHomeworkModal(getLessonKey(lesson));
     setReviewHomeworkSubmitStatus("ДЗ V.2.0 отправлено на проверку.", "success");
   } catch (error) {
@@ -10849,11 +11307,10 @@ function openStudy(tabName = "owned", { chooseTrial = false, focusHeading = fals
   studyDescription.textContent = chooseTrial
     ? "Выберите курс и нажмите «Открыть пробный урок». Первый опубликованный урок бесплатный."
     : "Курсы, уроки, домашки, конспекты и трансляции";
-  showPage("study");
+  showPage("study", "#study", { studyTab: tabName, chooseTrial });
   if (chooseTrial || focusHeading) studyTitle.focus({ preventScroll: true });
   setActiveStudyNav();
   setStudyTab(tabName);
-  history.replaceState(null, "", "#study");
   loadStreams();
 }
 
@@ -10889,122 +11346,137 @@ function showLockedCourseNotice(courseKey) {
   }
 }
 
-let courseRequestId = 0;
+function setCourseLoadStatus(message) {
+  courseLoadStatus.textContent = message;
+  courseLoadStatus.hidden = !message;
+  courseContent.forEach((element) => {
+    element.hidden = Boolean(message);
+  });
+}
 
-function showCoursePreviewAvailability(lessonCount, isGuest) {
-  detailProgressLabel.textContent = "Доступность уроков";
-  let percent = 0;
-
-  if (lessonCount === null) {
-    detailLessons.textContent = "Доступность уроков пока неизвестна";
-    detailProgressText.textContent = "Проверяем по списку уроков";
-  } else if (lessonCount === 0) {
-    detailLessons.textContent = "Открытых уроков пока нет";
-    detailProgressText.textContent = "Пробный урок пока не опубликован";
-  } else {
-    percent = Math.round(100 / lessonCount);
-    detailLessons.textContent = `1 из ${lessonCount} ${getLessonGenitiveWord(lessonCount)} открыт`;
-    detailProgressText.textContent = isGuest
-      ? "Для остальных уроков и ДЗ войдите и получите доступ к курсу"
-      : "Остальные уроки и ДЗ откроются после покупки курса";
-  }
-
-  donut.style.setProperty("--value", String(percent));
-  donut.querySelector("span").textContent = lessonCount === null ? "—" : `${percent}%`;
+function isCourseLoadCurrent(loadId, authToken) {
+  return loadId === courseLoadId && authToken === getCurrentAuthToken() && isPageVisible("course");
 }
 
 async function openCourse(courseKey, viewName = "lessons", { focusHeading = false, openPreview = false } = {}) {
-  const requestId = ++courseRequestId;
+  const authToken = getCurrentAuthToken();
+  const loadId = ++courseLoadId;
   courseKey = normalizeCourseKey(courseKey);
   currentCourseKey = courseKey;
-  currentCourseView = viewName;
-  const course = courseData[courseKey] || courseData.math;
-  const themeKey = getCourseThemeKey(courseKey);
+  currentCourseAccess = null;
+  latestCourseStreams = [];
+
   const isGuest = !hasAuthenticatedAccount();
-  const accountCourse = getAccountCourse(courseKey);
-  const hasFullCourseAccess = Boolean(accountCourse?.isOwned);
-  const isPreviewAccess = !hasFullCourseAccess;
-  currentCourseAccess = accountCourse || null;
-  coursePreviewAccess.classList.toggle("is-hidden", hasFullCourseAccess);
-  courseSignIn.classList.toggle("is-hidden", !isGuest);
-
-  coursePage?.setAttribute("data-course-theme", themeKey);
-  detailTitle.textContent = course.title;
-  detailDescription.textContent = course.description;
-  if (isPreviewAccess) {
-    showCoursePreviewAvailability(null, isGuest);
-  } else {
-    detailProgressLabel.textContent = "Прогресс курса";
-    detailLessons.textContent = course.lessonsText;
-    detailProgressText.textContent = course.progressText;
-    donut.style.setProperty("--value", String(course.donut));
-    donut.querySelector("span").textContent = `${course.donut}%`;
-  }
-  breadcrumbCourse.textContent = course.breadcrumb;
-
-  detailIcon.className = `course-illustration course-hero__icon ${course.iconClass}`;
-  detailIcon.querySelector("use").setAttribute("href", course.iconSymbol);
-  updateCourseCuratorPanel(accountCourse || { curatorName: "Загружаю куратора..." });
-  renderCourseData(isPreviewAccess ? [] : getFallbackLessons(courseKey), { ...(accountCourse || {}), isOwned: hasFullCourseAccess });
-  if (isPreviewAccess) {
-    lessonList.innerHTML = '<p class="resource-empty">Загружаем пробный урок…</p>';
-  }
-  renderStreamCards(courseStreamList, getFallbackStreams(courseKey));
-  showPage("course");
-  if (focusHeading) detailTitle.focus({ preventScroll: true });
+  coursePreviewAccess.classList.add("is-hidden");
+  setCourseLoadStatus(openPreview ? "Загружаем пробный урок…" : "Загружаем курс…");
+  breadcrumbCourse.textContent = "Курс";
+  renderCourseData([]);
+  courseStreamList.replaceChildren();
+  detailNextStream.textContent = "загрузка";
+  const routeHash = `#course-${courseKey}`;
+  const previousEntry = history.state?.tutorRoute;
+  const savedScroll = restoringRoute && previousEntry?.hash === routeHash
+    ? getRouteScrollPosition(previousEntry.id)
+    : 0;
+  showPage("course", routeHash, { courseView: viewName, openPreview });
+  if (focusHeading && !restoringRoute) coursePage.focus({ preventScroll: true });
+  const initialScroll = window.scrollY;
   setActiveStudyNav();
   setCourseView(viewName);
-  applyCourseDetailProgress(courseKey, getAccountCourse(courseKey));
-  loadStreams(courseKey);
-  history.replaceState(null, "", `#course-${courseKey}`);
 
+  let result;
   try {
-    const result = await loadLessonsFromApi(courseKey);
-    if (requestId !== courseRequestId) return;
-    const courseAccess = result.course || { isOwned: hasFullCourseAccess };
-    if (!courseAccess.isOwned && !result.lessons.length) {
-      renderCourseData([], courseAccess);
-      showCoursePreviewAvailability(0, isGuest);
-      lessonList.innerHTML = '<p class="resource-empty">Пробный урок пока не опубликован. Выберите другой курс в каталоге.</p>';
-    }
-    if (result.lessons.length > 0) {
-      renderCourseData(result.lessons, courseAccess);
-      if (openPreview && !courseAccess.isOwned) {
-        const firstLessonTitle = lessonList.querySelector(".lesson-copy h3");
-        if (firstLessonTitle) {
-          firstLessonTitle.textContent = `Пробный урок · ${firstLessonTitle.textContent}`;
-          if (document.activeElement === detailTitle && !coursePage.classList.contains("is-hidden")) {
-            firstLessonTitle.tabIndex = -1;
-            firstLessonTitle.focus();
-          }
-        }
-      }
-      if (!courseAccess.isOwned) {
-        showCoursePreviewAvailability(courseAccess.lessonsTotal || result.lessons.length, isGuest);
-      } else if (result.course?.isOwned) {
-        applyCourseDetailProgress(
-          courseKey,
-          normalizeAccountCourse({
-            ...result.course,
-            courseSlug: courseKey,
-            courseTitle: course.title,
-            isOwned: result.course.isOwned,
-            pointsEarned: getAccountCourse(courseKey)?.pointsEarned || 0,
-          }),
-        );
-      }
-      setCourseView(currentCourseView);
-    }
+    result = await loadLessonsFromApi(courseKey);
   } catch (error) {
-    if (requestId !== courseRequestId) return;
-    if (isPreviewAccess) {
-      detailProgressText.textContent = "Не удалось проверить доступность";
-      lessonList.innerHTML = '<div class="resource-empty"><p>Пробный урок не загрузился.</p><button class="home-summary__ghost" type="button">Повторить загрузку</button></div>';
-      lessonList.querySelector("button").addEventListener("click", () => openCourse(courseKey, "lessons", { focusHeading: true, openPreview }));
+    if (isCourseLoadCurrent(loadId, authToken)) {
+      if (openPreview) {
+        setCourseLoadStatus("Пробный урок не загрузился.");
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "home-summary__ghost";
+        retry.textContent = "Повторить загрузку";
+        retry.addEventListener("click", () => openCourse(courseKey, currentCourseView, { focusHeading: true, openPreview }));
+        courseLoadStatus.append(" ", retry);
+      } else {
+        setCourseLoadStatus("Не удалось загрузить курс. Обновите страницу, чтобы повторить попытку.");
+      }
+      console.info("Курс не загрузился.", error);
+    }
+    return;
+  }
+
+  if (!isCourseLoadCurrent(loadId, authToken)) {
+    return;
+  }
+
+  if (!result) {
+    if (!Object.hasOwn(courseData, courseKey) && !findCourseCard(courseKey) && !getAccountCourse(courseKey)) {
+      openHome({ replace: true });
+      showRouteNotice("Курс по этой ссылке недоступен. Открыта главная страница.");
       return;
     }
-    console.info("Уроки показаны из локального демо-набора. Проверьте работу API-сервера и базы данных.", error);
+    setCourseLoadStatus("Этот курс недоступен.");
+    return;
   }
+
+  const { course, lessons } = result;
+  const appearance = courseData[courseKey] || courseData.math;
+  const title = course?.courseTitle || appearance.title;
+  coursePage.setAttribute("data-course-theme", getCourseThemeKey(courseKey, title));
+  detailTitle.textContent = title;
+  detailDescription.textContent = course?.courseDescription || appearance.description;
+  breadcrumbCourse.textContent = courseData[courseKey]?.breadcrumb || title;
+  detailIcon.className = `course-illustration course-hero__icon ${appearance.iconClass}`;
+  detailIcon.querySelector("use").setAttribute("href", appearance.iconSymbol);
+
+  coursePreviewAccess.classList.toggle("is-hidden", Boolean(course?.isOwned));
+  courseSignIn.classList.toggle("is-hidden", !isGuest);
+  renderCourseData(lessons, course || { isOwned: false });
+  if (course?.isOwned) {
+    applyCourseDetailProgress(courseKey, normalizeAccountCourse({
+      ...course,
+      pointsEarned: getAccountCourse(courseKey)?.pointsEarned || 0,
+    }));
+  } else {
+    const lessonCount = course?.lessonsTotal ?? lessons.length;
+    const hasPreview = lessons.some((lesson) => Number(lesson.lessonNumber) === 1);
+    const previewPercent = hasPreview && lessonCount > 0 ? Math.round(100 / lessonCount) : 0;
+    detailProgressLabel.textContent = "Доступность уроков";
+    detailLessons.textContent = hasPreview
+      ? `1 из ${lessonCount} ${getLessonGenitiveWord(lessonCount)} открыт`
+      : "Открытых уроков пока нет";
+    detailProgressText.textContent = hasPreview
+      ? getCourseAccessMessage(course?.enrollmentStatus)
+      : "Публикация пробного урока ожидается";
+    donut.style.setProperty("--value", String(previewPercent));
+    donut.querySelector("span").textContent = `${previewPercent}%`;
+    if (hasPreview && openPreview) {
+      const firstLessonTitle = lessonList.querySelector("[data-preview-lesson] .lesson-copy h3");
+      if (firstLessonTitle) {
+        firstLessonTitle.textContent = `Пробный урок · ${firstLessonTitle.textContent}`;
+        firstLessonTitle.tabIndex = -1;
+      }
+    } else if (!hasPreview) {
+      const notice = '<p class="resource-empty">Пробный урок пока не опубликован. Выберите другой курс в каталоге.</p>';
+      if (lessons.length) {
+        lessonList.insertAdjacentHTML("afterbegin", notice);
+      } else {
+        lessonList.innerHTML = notice;
+      }
+    }
+    const points = document.querySelector("#detail-points-earned");
+    points.textContent = "0";
+  }
+
+  setCourseLoadStatus("");
+  if (focusHeading && document.activeElement === coursePage) {
+    const trialTitle = currentCourseView === "lessons" ? lessonList.querySelector("h3[tabindex='-1']") : null;
+    (trialTitle || detailTitle).focus({ preventScroll: true });
+  }
+  if (savedScroll > initialScroll && window.scrollY === initialScroll) {
+    window.scrollTo({ top: savedScroll, behavior: "instant" });
+  }
+  loadStreams(courseKey);
 }
 
 async function submitApplication(event) {
@@ -11100,7 +11572,11 @@ async function submitSupportRequest(event) {
 
 tabs.forEach((tab) => {
   tab.addEventListener("click", () => {
-    setStudyTab(tab.dataset.tab || "owned");
+    const studyTab = tab.dataset.tab || "owned";
+    setStudyTab(studyTab);
+    if (activeRoute?.hash === "#study") {
+      updateRouteDetails({ studyTab });
+    }
   });
 });
 
@@ -11192,7 +11668,7 @@ openHomeControls.forEach((control) => {
 });
 
 sideLinks.forEach((link) => {
-  if (!link.dataset.openStudy && !link.dataset.openHome && !link.dataset.openMessages && !link.dataset.openLibrary && !link.dataset.openSupport && !link.dataset.openAccount && !link.dataset.openPoints) {
+  if (!link.matches("[data-open-study], [data-open-home], [data-open-messages], [data-open-library], [data-open-support], [data-open-account], [data-open-points]")) {
     link.addEventListener("click", () => {
       sideLinks.forEach((item) => item.classList.remove("is-active"));
       link.classList.add("is-active");
@@ -11216,7 +11692,7 @@ courseActionButtons.forEach((button) => {
 });
 
 courseSignIn.addEventListener("click", () => {
-  openAccount(currentCourseKey);
+  openAccount({ returnCourseKey: currentCourseKey });
   setAuthMode("student");
   loginForm?.querySelector("input")?.focus({ preventScroll: true });
 });
@@ -11228,7 +11704,11 @@ returnToCourse.addEventListener("click", () => {
 
 courseViewButtons.forEach((button) => {
   button.addEventListener("click", () => {
-    setCourseView(button.dataset.courseView || "lessons");
+    const courseView = button.dataset.courseView || "lessons";
+    setCourseView(courseView);
+    if (activeRoute?.hash.startsWith("#course-")) {
+      updateRouteDetails({ courseView });
+    }
   });
 });
 
@@ -11339,6 +11819,24 @@ accountTabs.forEach((button) => {
 
 if (shopItemsList) {
   shopItemsList.addEventListener("click", (event) => {
+    if (event.target.closest("[data-shop-login]")) {
+      shopLoginRequested = true;
+      openAccount();
+      setAuthMode("student");
+      loginForm?.querySelector("[name='login']")?.focus();
+      return;
+    }
+    if (event.target.closest("[data-shop-retry]")) {
+      loadShop();
+      return;
+    }
+
+    const previewButton = event.target.closest("[data-shop-preview]");
+    if (previewButton) {
+      toggleShopPreview(previewButton, "student", latestShop?.items);
+      return;
+    }
+
     const sectionButton = event.target.closest("[data-shop-section]");
     const buyButton = event.target.closest("[data-shop-buy]");
     const equipButton = event.target.closest("[data-shop-equip]");
@@ -11360,45 +11858,58 @@ if (shopItemsList) {
     if (buyButton && !buyButton.disabled) {
       event.preventDefault();
       event.stopPropagation();
-      sendShopAction("/api/shop/purchase", buyButton.dataset.shopBuy);
+      sendShopUpdate("student", "/api/shop/purchase", { itemCode: buyButton.dataset.shopBuy });
       return;
     }
 
     if (equipButton && !equipButton.disabled) {
       event.preventDefault();
       event.stopPropagation();
-      sendShopAction("/api/shop/equip", equipButton.dataset.shopEquip);
+      sendShopUpdate("student", "/api/shop/equip", { itemCode: equipButton.dataset.shopEquip });
       return;
     }
 
     if (unequipButton && !unequipButton.disabled) {
       event.preventDefault();
       event.stopPropagation();
-      sendShopAction("/api/shop/equip", unequipButton.dataset.shopUnequip, { unequip: true });
+      sendShopUpdate("student", "/api/shop/equip", { itemCode: unequipButton.dataset.shopUnequip, unequip: true });
       return;
     }
 
     if (badgeBuyButton && !badgeBuyButton.disabled) {
       event.preventDefault();
       event.stopPropagation();
-      sendBadgeAction("/api/badges/purchase", badgeBuyButton.dataset.badgeBuy);
+      sendShopUpdate("student", "/api/badges/purchase", { badgeCode: badgeBuyButton.dataset.badgeBuy });
       return;
     }
 
     if (badgeEquipButton && !badgeEquipButton.disabled) {
       event.preventDefault();
       event.stopPropagation();
-      sendBadgeAction("/api/badges/equip", badgeEquipButton.dataset.badgeEquip);
+      sendShopUpdate("student", "/api/badges/equip", { badgeCode: badgeEquipButton.dataset.badgeEquip });
       return;
     }
 
     if (badgeUnequipButton && !badgeUnequipButton.disabled) {
       event.preventDefault();
       event.stopPropagation();
-      sendBadgeAction("/api/badges/equip", badgeUnequipButton.dataset.badgeUnequip, { unequip: true });
+      sendShopUpdate("student", "/api/badges/equip", { badgeCode: badgeUnequipButton.dataset.badgeUnequip, unequip: true });
     }
   });
 }
+
+const sessionRefreshActions = { student: loadAccount, staff: loadStaffMe, workspace: loadStaffWorkspace };
+document.querySelectorAll("[data-session-notice]").forEach((notice) => {
+  const button = notice.querySelector("button");
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      await sessionRefreshActions[notice.dataset.sessionNotice]();
+    } finally {
+      button.disabled = false;
+    }
+  });
+});
 
 authModeButtons.forEach((button) => {
   button.addEventListener("click", () => {
@@ -11421,10 +11932,8 @@ if (registerForm) {
 if (logoutButton) {
   logoutButton.addEventListener("click", () => {
     clearStoredAccount();
-    latestAccount = null;
     applyGuestUi();
     renderCourseData(currentLessons);
-    renderShopEmpty("Войдите в аккаунт, чтобы покупать одежду для капибары.");
     setAuthStatus("Вы вышли из аккаунта. Личные данные скрыты.", "success");
     loadMessages();
   });
@@ -11536,6 +12045,17 @@ document.addEventListener("click", (event) => {
     return;
   }
 
+  if (event.target.closest("[data-staff-shop-retry]")) {
+    loadStaffWorkspace();
+    return;
+  }
+
+  const staffPreviewButton = event.target.closest(".staff-shop-list [data-shop-preview]");
+  if (staffPreviewButton) {
+    toggleShopPreview(staffPreviewButton, "staff", latestStaffWorkspace?.staffShop?.items);
+    return;
+  }
+
   const staffShopBuyButton = event.target.closest("[data-staff-shop-buy]");
   const staffShopSectionButton = event.target.closest("[data-staff-shop-section]");
 
@@ -11548,7 +12068,7 @@ document.addEventListener("click", (event) => {
 
   if (staffShopBuyButton && !staffShopBuyButton.disabled) {
     event.preventDefault();
-    sendStaffShopAction("/api/staff/shop/purchase", staffShopBuyButton.dataset.staffShopBuy);
+    sendShopUpdate("staff", "/api/staff/shop/purchase", { itemCode: staffShopBuyButton.dataset.staffShopBuy });
     return;
   }
 
@@ -11556,7 +12076,7 @@ document.addEventListener("click", (event) => {
 
   if (staffShopEquipButton && !staffShopEquipButton.disabled) {
     event.preventDefault();
-    sendStaffShopAction("/api/staff/shop/equip", staffShopEquipButton.dataset.staffShopEquip);
+    sendShopUpdate("staff", "/api/staff/shop/equip", { itemCode: staffShopEquipButton.dataset.staffShopEquip });
     return;
   }
 
@@ -11564,7 +12084,7 @@ document.addEventListener("click", (event) => {
 
   if (staffShopUnequipButton && !staffShopUnequipButton.disabled) {
     event.preventDefault();
-    sendStaffShopAction("/api/staff/shop/equip", staffShopUnequipButton.dataset.staffShopUnequip, { unequip: true });
+    sendShopUpdate("staff", "/api/staff/shop/equip", { itemCode: staffShopUnequipButton.dataset.staffShopUnequip, unequip: true });
     return;
   }
 
@@ -11730,6 +12250,7 @@ document.addEventListener("submit", (event) => {
       status.className = "staff-form-status is-pending";
     }
 
+    const authToken = getCurrentAuthToken();
     apiFetch("/api/account/status", {
       method: "POST",
       headers: {
@@ -11741,6 +12262,9 @@ document.addEventListener("submit", (event) => {
         const account = await response.json().catch(() => ({}));
         if (!response.ok) {
           throw new Error(account.message || account.error || "Статус не сохранен.");
+        }
+        if (!authToken || authToken !== getCurrentAuthToken()) {
+          return;
         }
         saveStoredAccount(account);
         applyAccountToUi(account);
@@ -11986,6 +12510,7 @@ if (conversationList) {
 
     if (tabButton) {
       event.preventDefault();
+      messageSelection += 1;
       currentMessageTab = tabButton.dataset.messageTab || currentMessageTab;
       messageTabLockedByUser = true;
 
@@ -12046,6 +12571,7 @@ if (conversationList) {
     const button = event.target.closest("[data-conversation-id]");
 
     if (button) {
+      messageSelection += 1;
       currentConversationId = button.dataset.conversationId;
       messageTabLockedByUser = false;
       loadMessages(currentConversationId, { markRead: true });
@@ -12183,7 +12709,16 @@ if (conversationList) {
 
 if (messageForm) {
   messageForm.addEventListener("submit", submitMessage);
+  messageTextInput?.addEventListener("input", () => {
+    if (messageDraftKey) {
+      messageDrafts.set(messageDraftKey, { text: messageTextInput.value });
+    }
+  });
 }
+
+messageRetryButton?.addEventListener("click", () => {
+  loadMessages(currentConversationId, { markRead: true });
+});
 
 if (messagesRefreshButton) {
   messagesRefreshButton.addEventListener("click", () => {
@@ -12191,28 +12726,70 @@ if (messagesRefreshButton) {
   });
 }
 
-const initialCourse = location.hash.match(/^#course-(.+)$/)?.[1];
-const initialStaffPage = location.hash.match(/^#staff-(.+)$/)?.[1];
+function restoreRoute() {
+  const hash = location.hash;
+  const saved = history.state?.tutorRoute;
+  if (activeRoute && hash === activeRoute.hash && saved?.id === activeRoute.id) {
+    return;
+  }
 
-if (hasAuthenticatedStaff(currentStaff)) {
-  enterStaffMode(currentStaff, initialStaffPage || "messages");
-} else if (initialCourse) {
-  openCourse(initialCourse);
-} else if (location.hash === "#study") {
-  openStudy();
-} else if (location.hash === "#library") {
-  openLibrary();
-} else if (location.hash === "#support") {
-  openSupport();
-} else if (location.hash === "#messages") {
-  openMessages();
-} else if (location.hash === "#points") {
-  openPoints();
-} else if (location.hash === "#account") {
-  openAccount();
-} else {
-  openHome();
+  restoringRoute = true;
+  try {
+    const staffPage = hash.match(/^#staff-(.+)$/)?.[1];
+    if (hasAuthenticatedStaff()) {
+      const requestedPage = staffPage || ({ "#account": "account", "#points": "points" })[hash] || "messages";
+      if (isStaffMode()) {
+        openStaffPage(requestedPage);
+      } else {
+        enterStaffMode(currentStaff, requestedPage);
+      }
+    } else if (staffPage) {
+      openAccount();
+      setAuthMode("staff");
+      showRouteNotice("Войдите в аккаунт сотрудника, чтобы открыть этот раздел.");
+    } else if (hash.startsWith("#course-") && hash.length > "#course-".length) {
+      openCourse(hash.slice("#course-".length), saved?.courseView, { openPreview: saved?.openPreview });
+    } else {
+      switch (hash) {
+        case "#study":
+          openStudy(saved?.studyTab, { chooseTrial: saved?.chooseTrial });
+          break;
+        case "#library":
+          openLibrary();
+          break;
+        case "#support":
+          openSupport();
+          break;
+        case "#messages":
+          openMessages();
+          break;
+        case "#points":
+          openPoints();
+          break;
+        case "#account":
+          openAccount({ returnCourseKey: saved?.returnCourseKey });
+          break;
+        default:
+          openHome();
+          if (hash && hash !== "#home") {
+            showRouteNotice("Раздел по этой ссылке не найден. Открыта главная страница.");
+          }
+      }
+    }
+  } finally {
+    restoringRoute = false;
+  }
 }
+
+history.scrollRestoration = "manual";
+window.addEventListener("pagehide", () => {
+  if (activeRoute) {
+    saveRouteScrollPosition(activeRoute.id);
+  }
+});
+window.addEventListener("popstate", restoreRoute);
+window.addEventListener("hashchange", restoreRoute);
+restoreRoute();
 
 if (hasAuthenticatedAccount(currentAccount)) {
   applyAccountToUi(currentAccount);
@@ -12220,8 +12797,8 @@ if (hasAuthenticatedAccount(currentAccount)) {
   applyGuestUi();
 }
 
-if (hasAuthenticatedAccount(currentAccount)) {
-  loadAccount({ silent: true });
+if (hasAuthenticatedAccount(currentAccount) && !isStaffMode() && currentAccountMode !== "points") {
+  loadAccount();
   loadShop();
 }
 
@@ -12237,62 +12814,3 @@ if (!streamsLoaded) {
 
 startStreamStatusRefresh();
 startLibrarySpeechRotation();
-
-window.addEventListener("hashchange", () => {
-  const staffPageFromHash = location.hash.match(/^#staff-(.+)$/)?.[1];
-
-  if (staffPageFromHash) {
-    if (hasAuthenticatedStaff()) {
-      openStaffPage(staffPageFromHash);
-    } else {
-      openAccount();
-    }
-    return;
-  }
-
-  if (isStaffMode()) {
-    openStaffPage("messages");
-    return;
-  }
-
-  const courseFromHash = location.hash.match(/^#course-(.+)$/)?.[1];
-
-  if (courseFromHash) {
-    openCourse(courseFromHash);
-    return;
-  }
-
-  if (location.hash === "#study") {
-    openStudy();
-    return;
-  }
-
-  if (location.hash === "#library") {
-    openLibrary();
-    return;
-  }
-
-  if (location.hash === "#support") {
-    openSupport();
-    return;
-  }
-
-  if (location.hash === "#messages") {
-    openMessages();
-    return;
-  }
-
-  if (location.hash === "#points") {
-    openPoints();
-    return;
-  }
-
-  if (location.hash === "#account") {
-    openAccount();
-    return;
-  }
-
-  if (location.hash === "#home" || location.hash === "") {
-    openHome();
-  }
-});

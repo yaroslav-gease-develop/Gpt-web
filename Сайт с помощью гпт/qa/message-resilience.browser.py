@@ -1,0 +1,258 @@
+"""Run against the local static app with Python Playwright and Chromium."""
+import json
+import os
+import unittest
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from playwright.sync_api import expect, sync_playwright
+
+APP = Path(__file__).resolve().parents[1]
+ORIGIN = "http://127.0.0.1"
+TYPES = {".html": "text/html", ".js": "application/javascript", ".css": "text/css"}
+
+
+class MessageResilience(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.playwright = sync_playwright().start()
+        cls.browser = cls.playwright.chromium.launch(
+            executable_path=os.environ.get("CHROMIUM_PATH")
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.playwright.stop()
+
+    def open_messages(self, role, width, initial_failure=None):
+        self.student = role == "Student"
+        context = self.browser.new_context(viewport={"width": width, "height": 900})
+        self.addCleanup(context.close)
+        self.page = context.new_page()
+        self.addCleanup(self.page.unroute_all, behavior="ignoreErrors")
+        self.page.set_default_timeout(4500)
+        self.profile = (
+            {"student": {"studentId": 1}, "account": {"authToken": "fixture-student"}}
+            if self.student
+            else {"staff": {"staffId": 1, "role": role, "authToken": "fixture-staff"}}
+        )
+        storage = "tutor-current-account" if self.student else "tutor-current-staff"
+        self.page.add_init_script(
+            f"localStorage.setItem({json.dumps(storage)}, {json.dumps(json.dumps(self.profile))})"
+        )
+        self.next_read = initial_failure
+        self.pending_reads = []
+        self.pending_posts = []
+        self.post_count = 0
+        self.page.route("**/*", self.respond)
+        self.page.goto(ORIGIN + ("/#messages" if self.student else "/#staff-messages"))
+        self.thread = self.page.locator("#message-list")
+        self.input = self.page.locator("#message-form textarea")
+        self.form = self.page.locator("#message-form")
+        self.retry = self.page.locator("#message-retry-button")
+        self.refresh = self.page.locator("#messages-refresh-button")
+
+    def history(self, chat_id, marker=None):
+        chats = [
+            {"conversationId": i, "chatType": "StudentTeacher", "studentName": f"Ученик {i}",
+             "teacherName": f"Учитель {i}", "targetRole": "Teacher"}
+            for i in (1, 2)
+        ]
+        return {
+            "activeConversationId": chat_id,
+            "conversations": chats,
+            "recipients": [],
+            "messages": [{"messageText": marker or f"История {chat_id}", "senderName": "Фикстура",
+                          "sentAt": "2026-12-10T00:00:00Z"}],
+        }
+
+    def respond(self, route):
+        parsed = urlparse(route.request.url)
+        if parsed.netloc != "127.0.0.1":
+            route.abort()
+        elif parsed.path == "/api/messages" and route.request.method == "POST":
+            self.post_count += 1
+            self.pending_posts.append(route)
+        elif parsed.path == "/api/messages":
+            chat_id = int(parse_qs(parsed.query).get("conversationId", [1])[0])
+            mode, self.next_read = self.next_read, None
+            if mode == "offline":
+                route.abort("internetdisconnected")
+            elif mode == "500":
+                route.fulfill(status=500, json={})
+            elif mode == "403":
+                route.fulfill(status=403, json={})
+            elif mode == "invalid":
+                route.fulfill(json={"messages": ["broken"]})
+            elif mode == "hold":
+                self.pending_reads.append(route)
+            else:
+                route.fulfill(json=self.history(chat_id))
+        elif parsed.path in ("/api/account", "/api/staff/me"):
+            route.fulfill(json=self.profile)
+        elif parsed.path.startswith("/api/"):
+            route.fulfill(json={})
+        else:
+            path = APP / ("index.html" if parsed.path == "/" else parsed.path.lstrip("/"))
+            if path.is_file() and path.suffix in TYPES:
+                route.fulfill(path=path, content_type=TYPES[path.suffix])
+            else:
+                route.fulfill(status=404)
+
+    def wait_for_routes(self, queue, expected=1, timeout=3000):
+        for _ in range(timeout // 25):
+            if len(queue) >= expected:
+                return
+            self.page.wait_for_timeout(25)
+        self.fail(f"Expected {expected} intercepted requests, got {len(queue)}")
+
+    def send(self, text):
+        self.input.fill(text)
+        self.form.evaluate("(form) => form.requestSubmit()")
+        self.wait_for_routes(self.pending_posts)
+        return self.pending_posts.pop(0)
+
+    def select_chat(self, chat_id):
+        self.page.locator(f'[data-conversation-id="{chat_id}"]').click()
+
+    def test_initial_failure_and_retry(self):
+        self.open_messages("Student", 390, initial_failure="offline")
+        expect(self.thread).to_contain_text("Переписка не загрузилась.")
+        expect(self.retry).to_be_visible()
+        self.retry.click()
+        expect(self.thread).to_contain_text("История 1")
+        expect(self.retry).to_be_hidden()
+
+    def test_refresh_keeps_thread_and_draft(self):
+        self.open_messages("Student", 390)
+        expect(self.thread).to_contain_text("История 1")
+        self.input.fill("Черновик")
+        for mode in ("offline", "500", "invalid", "hold"):
+            self.next_read = mode
+            self.refresh.click()
+            if mode == "hold":
+                self.wait_for_routes(self.pending_reads)
+            expect(self.retry).to_be_visible(timeout=18000 if mode == "hold" else 4000)
+            if mode == "hold":
+                self.pending_reads.pop(0).fulfill(json=self.history(1, "Просроченный ответ"))
+            expect(self.thread).to_contain_text("История 1")
+            expect(self.input).to_have_value("Черновик")
+            self.retry.click()
+            expect(self.retry).to_be_hidden()
+            expect(self.thread).to_contain_text("История 1")
+
+    def test_send_and_switch_with_stale_responses(self):
+        for role, width in (("Student", 390), ("Teacher", 1440), ("Curator", 1440), ("Admin", 1440)):
+            with self.subTest(role=role):
+                self.open_messages(role, width)
+                expect(self.thread).to_contain_text("История 1")
+                post = self.send("Первый текст")
+                self.form.evaluate("(form) => form.requestSubmit()")
+                self.input.fill("Новый текст")
+                expect(self.form.locator("[type=submit]")).to_be_disabled()
+                self.assertEqual(json.loads(post.request.post_data)["messageText"], "Первый текст")
+                self.next_read = "hold"
+                self.refresh.click()
+                self.wait_for_routes(self.pending_reads)
+                self.select_chat(2)
+                expect(self.thread).to_contain_text("История 2")
+                self.pending_reads.pop(0).fulfill(json=self.history(1, "Устаревший чат"))
+                self.input.fill("Другой чат")
+                post.fulfill(status=201, json={"ok": True, "activeConversationId": 1})
+                expect(self.input).to_have_value("Другой чат")
+                expect(self.thread).to_contain_text("История 2")
+                self.assertEqual(self.post_count, 1)
+                self.select_chat(1)
+                expect(self.thread).to_contain_text("История 1")
+                expect(self.input).to_have_value("Новый текст")
+
+    def test_unchanged_draft_clears_and_lost_confirmation_does_not_retry(self):
+        self.open_messages("Student", 1440)
+        expect(self.thread).to_contain_text("История 1")
+        post = self.send("Подтверждённый текст")
+        post.fulfill(status=201, json={"ok": True, "activeConversationId": 1})
+        expect(self.input).to_have_value("")
+        post = self.send("Неизвестный результат")
+        post.abort("connectionreset")
+        expect(self.page.locator("#message-send-status")).to_contain_text("Доставка не подтверждена")
+        expect(self.input).to_have_value("Неизвестный результат")
+        self.refresh.click()
+        expect(self.thread).to_contain_text("История 1")
+        self.assertEqual(self.post_count, 2)
+
+    def test_forbidden_refresh_hides_history_and_keeps_session_drafts(self):
+        for role, width in (("Student", 390), ("Teacher", 1440)):
+            with self.subTest(role=role):
+                self.open_messages(role, width)
+                expect(self.thread).to_contain_text("История 1")
+                self.input.fill("Черновик первого чата")
+                self.select_chat(2)
+                expect(self.thread).to_contain_text("История 2")
+                post = self.send("Отправляемый текст")
+                self.input.fill("Черновик второго чата")
+
+                self.next_read = "403"
+                self.refresh.click()
+                expect(self.retry).to_be_visible()
+                expect(self.page.locator("#message-status")).to_contain_text("Доступ к сообщениям")
+                expect(self.thread).not_to_contain_text("История 2")
+                expect(self.page.locator("[data-conversation-id]")).to_have_count(0)
+                expect(self.input).to_have_value("")
+                expect(self.input).to_be_disabled()
+
+                self.retry.click()
+                expect(self.thread).to_contain_text("История 2")
+                expect(self.input).to_have_value("Черновик второго чата")
+                expect(self.form.locator("[type=submit]")).to_be_disabled()
+                expect(self.page.locator("#message-send-status")).to_contain_text("Отправляю сообщение")
+                self.select_chat(1)
+                expect(self.input).to_have_value("Черновик первого чата")
+                post.fulfill(status=201, json={"ok": True, "activeConversationId": 2})
+                self.select_chat(2)
+                expect(self.input).to_have_value("Черновик второго чата")
+                expect(self.page.locator("#message-send-status")).to_contain_text("Сообщение отправлено")
+                self.assertEqual(self.post_count, 1)
+
+    def test_logout_invalidates_pending_responses_and_draft(self):
+        self.open_messages("Student", 1440)
+        expect(self.thread).to_contain_text("История 1")
+        post = self.send("Черновик сессии")
+        self.next_read = "hold"
+        self.refresh.click()
+        self.wait_for_routes(self.pending_reads)
+        self.page.locator("#logout-button").evaluate("(button) => button.click()")
+        self.pending_reads.pop(0).fulfill(json=self.history(1, "Ответ после выхода"))
+        post.fulfill(status=201, json={"ok": True, "activeConversationId": 1})
+        expect(self.thread).not_to_contain_text("История 1")
+        expect(self.thread).not_to_contain_text("Ответ после выхода")
+        expect(self.input).to_have_value("")
+        expect(self.input).to_be_disabled()
+
+    def test_profile_change_discards_drafts_and_pending_responses_after_forbidden(self):
+        self.open_messages("Student", 390)
+        expect(self.thread).to_contain_text("История 1")
+        post = self.send("Первый профиль")
+        self.next_read = "403"
+        self.refresh.click()
+        expect(self.retry).to_be_visible()
+
+        self.next_read = "hold"
+        self.retry.click()
+        self.wait_for_routes(self.pending_reads)
+        self.profile = {
+            "student": {"studentId": 2}, "account": {"authToken": "fixture-new-student"}
+        }
+        self.page.evaluate("profile => { saveStoredAccount(profile); void loadMessages(); }", self.profile)
+        self.pending_reads.pop(0).fulfill(json=self.history(1, "Ответ старого профиля"))
+        post.fulfill(status=201, json={"ok": True, "activeConversationId": 1})
+        expect(self.thread).to_contain_text("История 1")
+        expect(self.thread).not_to_contain_text("Ответ старого профиля")
+        expect(self.input).to_have_value("")
+        expect(self.form.locator("[type=submit]")).to_be_enabled()
+        expect(self.page.locator("#message-send-status")).to_have_text("")
+        self.assertEqual(self.post_count, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
