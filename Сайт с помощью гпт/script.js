@@ -414,7 +414,7 @@ const openSupportControls = document.querySelectorAll("[data-open-support]");
 const openAccountControls = document.querySelectorAll("[data-open-account]");
 const openPointsControls = document.querySelectorAll("[data-open-points]");
 const openMessagesControls = document.querySelectorAll("[data-open-messages]");
-const courseCards = document.querySelectorAll("[data-course]");
+const homeCourseButtons = document.querySelectorAll(".home-course-list button[data-course]");
 const studyCourseCards = document.querySelectorAll("#course-grid [data-course]");
 const courseGrid = document.querySelector("#course-grid");
 const courseActionButtons = document.querySelectorAll("[data-course-action]");
@@ -430,7 +430,13 @@ const detailIcon = document.querySelector("#detail-icon");
 const detailTitle = document.querySelector("#detail-title");
 const detailDescription = document.querySelector("#detail-description");
 const detailLessons = document.querySelector("#detail-lessons");
+const studyTitle = document.querySelector("#study-title");
+const studyDescription = document.querySelector("#study-description");
+const coursePreviewAccess = document.querySelector("#course-preview-access");
+const courseSignIn = document.querySelector("#course-sign-in");
+const returnToCourse = document.querySelector("#return-to-course");
 const detailProgressText = document.querySelector("#detail-progress-text");
+const detailProgressLabel = document.querySelector("#detail-progress-label");
 const breadcrumbCourse = document.querySelector("#breadcrumb-course");
 const coursePage = document.querySelector("[data-page='course']");
 const courseLoadStatus = document.querySelector("#course-load-status");
@@ -758,7 +764,7 @@ function clearStoredAccount() {
   }
 
   if (isPageVisible("course")) {
-    openCourse(currentCourseKey, currentCourseView);
+    openCourse(currentCourseKey, currentCourseView, { openPreview: activeRoute?.openPreview });
   }
 }
 
@@ -977,7 +983,12 @@ function updateCourseCardLessonCount(card, count) {
   const lessonCount = Number(count) || getFallbackLessonCount(card.dataset.course);
 
   if (lessonButton) {
-    lessonButton.innerHTML = `<svg><use href="#icon-play" /></svg>${lessonCount} ${getLessonWord(lessonCount)}`;
+    const isOwned = card.dataset.owned === "true";
+    const title = card.querySelector("h2").textContent;
+    lessonButton.innerHTML = isOwned
+      ? `<svg><use href="#icon-play" /></svg>${lessonCount} ${getLessonWord(lessonCount)}`
+      : '<svg><use href="#icon-play" /></svg>Открыть пробный урок';
+    lessonButton.setAttribute("aria-label", isOwned ? `Уроки курса «${title}»` : `Открыть пробный урок курса «${title}»`);
   }
 
   document.querySelectorAll(`.home-course-list [data-course="${card.dataset.course}"] small`).forEach((label) => {
@@ -1218,13 +1229,15 @@ function openMessages() {
   loadMessages(currentConversationId, { markRead: true });
 }
 
-function openAccount(options) {
+function openAccount({ returnCourseKey = "", ...options } = {}) {
+  returnToCourse.dataset.courseKey = returnCourseKey;
+  returnToCourse.classList.toggle("is-hidden", !returnCourseKey);
   if (isStaffMode()) {
     openStaffPage("account");
     return;
   }
 
-  showPage("account", "#account", options);
+  showPage("account", "#account", { ...options, returnCourseKey });
   setAccountMode("profile");
   setActiveNav("account");
   loadAccount();
@@ -1752,7 +1765,7 @@ function ensureOwnedBadge(card, isOwned, isPreview = false) {
   if (isPreview && !previewBadge) {
     previewBadge = document.createElement("span");
     previewBadge.className = "course-badge course-badge--preview";
-    previewBadge.textContent = "1 урок открыт";
+    previewBadge.textContent = "Пробный доступ";
     card.prepend(previewBadge);
   }
 
@@ -1785,14 +1798,10 @@ function applyAccountToCourseCards(account = latestAccount) {
 
     card.dataset.owned = isOwned ? "true" : "false";
     card.classList.toggle("course-card--locked", !isOwned);
-    card.setAttribute(
-      "aria-label",
-      isOwned || isPreview ? `Открыть курс ${courseData[courseKey]?.title || courseKey}` : `Курс ${courseData[courseKey]?.title || courseKey} не куплен`,
-    );
     card.querySelectorAll(".course-actions button").forEach((button) => {
       const isLessonsButton = button.dataset.courseAction === "lessons";
       button.disabled = !isOwned && !isLessonsButton;
-      button.title = isOwned ? "" : hasSession ? "Открыт первый урок, остальные после покупки курса" : "До входа открыт первый урок курса";
+      button.title = isOwned || isLessonsButton ? "" : "Материал доступен после получения доступа к курсу";
     });
     ensureOwnedBadge(card, isOwned, isPreview);
     updateCourseCardLessonCount(card, lessonCount);
@@ -1800,7 +1809,7 @@ function applyAccountToCourseCards(account = latestAccount) {
     if (!accountCourse) {
       if (isPreview) {
         const percent = lessonCount > 0 ? Math.round(100 / lessonCount) : 0;
-        card.querySelector(".progress-text").textContent = `1 из ${lessonCount} ${getLessonGenitiveWord(lessonCount)} открыт`;
+        card.querySelector(".progress-text").textContent = "Первый опубликованный урок бесплатный";
         card.querySelector(".progress-track span").style.width = `${percent}%`;
         card.querySelector(".progress-percent").textContent = hasSession ? "превью" : "гость";
       } else {
@@ -1826,7 +1835,7 @@ function applyAccountToCourseCards(account = latestAccount) {
 }
 
 function applyCourseDetailProgress(courseKey = currentCourseKey, accountCourse = getAccountCourse(courseKey)) {
-  if (!accountCourse || currentCourseKey !== courseKey) {
+  if (!accountCourse?.isOwned || currentCourseKey !== courseKey) {
     return;
   }
 
@@ -1834,6 +1843,7 @@ function applyCourseDetailProgress(courseKey = currentCourseKey, accountCourse =
   const homeworkTotal = accountCourse.homeworkTotal || 0;
   const submittedText = homeworkTotal > 0 ? `${accountCourse.homeworkSubmitted} из ${homeworkTotal} ДЗ отправлено` : "ДЗ пока нет";
   const checkedText = homeworkTotal > 0 ? `${accountCourse.homeworkChecked} проверено из ${homeworkTotal}` : "Пока нет проверок";
+  detailProgressLabel.textContent = "Прогресс курса";
 
   if (detailLessons) {
     detailLessons.textContent = submittedText;
@@ -2992,6 +3002,7 @@ async function submitAuthForm(event, endpoint, pendingText, successText) {
     studentShopRequest = null;
     shopActions.student = null;
     shopPreviewCodes.student = "";
+    const previousAuthToken = getCurrentAuthToken();
     saveStoredAccount(account);
     showSessionNotice("student");
     setAuthMode("student");
@@ -3003,6 +3014,12 @@ async function submitAuthForm(event, endpoint, pendingText, successText) {
       shopLoginRequested = false;
       openPoints();
     } else {
+      if (isPageVisible("course") && getCurrentAuthToken() !== previousAuthToken) {
+        openCourse(currentCourseKey, currentCourseView, {
+          openPreview: activeRoute?.openPreview,
+          focusHeading: document.activeElement === coursePage,
+        });
+      }
       loadShop();
     }
     loadMessages();
@@ -10484,7 +10501,7 @@ function renderLessonRow(lesson) {
       `);
     } else {
       actionButtons.push(`
-        <button class="button-yellow" type="button" disabled title="Зарегистрируйтесь, чтобы сдавать ДЗ">
+        <button class="button-yellow" type="button" disabled title="Войдите и получите доступ к курсу, чтобы сдавать ДЗ">
           <svg><use href="#icon-upload" /></svg>ДЗ
         </button>
       `);
@@ -10504,7 +10521,7 @@ function renderLessonRow(lesson) {
   const themeKey = getCourseThemeKey();
 
   return `
-    <article class="lesson-row" data-course-theme="${escapeHtml(themeKey)}">
+    <article class="lesson-row" data-course-theme="${escapeHtml(themeKey)}"${lesson.isPreviewLesson ? " data-preview-lesson" : ""}>
       <span class="lesson-number ${numberClass}">${escapeHtml(lesson.lessonNumber)}</span>
       <div class="lesson-copy">
         <h3>Урок ${escapeHtml(lesson.lessonNumber)}. ${escapeHtml(lesson.lessonTitle)}</h3>
@@ -11292,8 +11309,13 @@ async function loadNotesLibrary() {
   renderNotesLibrary();
 }
 
-function openStudy(tabName = "owned") {
-  showPage("study", "#study", { studyTab: tabName });
+function openStudy(tabName = "owned", { chooseTrial = false, focusHeading = false } = {}) {
+  studyTitle.textContent = chooseTrial ? "Пробные уроки" : "Учёба";
+  studyDescription.textContent = chooseTrial
+    ? "Выберите курс и нажмите «Открыть пробный урок». Первый опубликованный урок бесплатный."
+    : "Курсы, уроки, домашки, конспекты и трансляции";
+  showPage("study", "#study", { studyTab: tabName, chooseTrial });
+  if (chooseTrial || focusHeading) studyTitle.focus({ preventScroll: true });
   setActiveStudyNav();
   setStudyTab(tabName);
   loadStreams();
@@ -11343,7 +11365,7 @@ function isCourseLoadCurrent(loadId, authToken) {
   return loadId === courseLoadId && authToken === getCurrentAuthToken() && isPageVisible("course");
 }
 
-async function openCourse(courseKey, viewName = "lessons") {
+async function openCourse(courseKey, viewName = "lessons", { focusHeading = false, openPreview = false } = {}) {
   const authToken = getCurrentAuthToken();
   const loadId = ++courseLoadId;
   courseKey = normalizeCourseKey(courseKey);
@@ -11351,7 +11373,9 @@ async function openCourse(courseKey, viewName = "lessons") {
   currentCourseAccess = null;
   latestCourseStreams = [];
 
-  setCourseLoadStatus("Загружаем курс…");
+  const isGuest = !hasAuthenticatedAccount();
+  coursePreviewAccess.classList.add("is-hidden");
+  setCourseLoadStatus(openPreview ? "Загружаем пробный урок…" : "Загружаем курс…");
   breadcrumbCourse.textContent = "Курс";
   renderCourseData([]);
   courseStreamList.replaceChildren();
@@ -11361,7 +11385,8 @@ async function openCourse(courseKey, viewName = "lessons") {
   const savedScroll = restoringRoute && previousEntry?.hash === routeHash
     ? getRouteScrollPosition(previousEntry.id)
     : 0;
-  showPage("course", routeHash, { courseView: viewName });
+  showPage("course", routeHash, { courseView: viewName, openPreview });
+  if (focusHeading && !restoringRoute) coursePage.focus({ preventScroll: true });
   const initialScroll = window.scrollY;
   setActiveStudyNav();
   setCourseView(viewName);
@@ -11371,7 +11396,17 @@ async function openCourse(courseKey, viewName = "lessons") {
     result = await loadLessonsFromApi(courseKey);
   } catch (error) {
     if (isCourseLoadCurrent(loadId, authToken)) {
-      setCourseLoadStatus("Не удалось загрузить курс. Обновите страницу, чтобы повторить попытку.");
+      if (openPreview) {
+        setCourseLoadStatus("Пробный урок не загрузился.");
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "home-summary__ghost";
+        retry.textContent = "Повторить загрузку";
+        retry.addEventListener("click", () => openCourse(courseKey, currentCourseView, { focusHeading: true, openPreview }));
+        courseLoadStatus.append(" ", retry);
+      } else {
+        setCourseLoadStatus("Не удалось загрузить курс. Обновите страницу, чтобы повторить попытку.");
+      }
       console.info("Курс не загрузился.", error);
     }
     return;
@@ -11401,6 +11436,8 @@ async function openCourse(courseKey, viewName = "lessons") {
   detailIcon.className = `course-illustration course-hero__icon ${appearance.iconClass}`;
   detailIcon.querySelector("use").setAttribute("href", appearance.iconSymbol);
 
+  coursePreviewAccess.classList.toggle("is-hidden", Boolean(course?.isOwned));
+  courseSignIn.classList.toggle("is-hidden", !isGuest);
   renderCourseData(lessons, course || { isOwned: false });
   if (course?.isOwned) {
     applyCourseDetailProgress(courseKey, normalizeAccountCourse({
@@ -11409,19 +11446,40 @@ async function openCourse(courseKey, viewName = "lessons") {
     }));
   } else {
     const lessonCount = course?.lessonsTotal ?? lessons.length;
-    const previewCount = lessons.filter((lesson) => Number(lesson.lessonNumber) === 1).length;
-    const previewPercent = lessonCount > 0 ? Math.round((100 * previewCount) / lessonCount) : 0;
-    detailLessons.textContent = lessonCount
-      ? `${previewCount} из ${lessonCount} ${getLessonGenitiveWord(lessonCount)} открыто`
-      : "Уроков пока нет";
-    detailProgressText.textContent = lessonCount ? getCourseAccessMessage(course?.enrollmentStatus) : "Прогресс появится после добавления уроков";
+    const hasPreview = lessons.some((lesson) => Number(lesson.lessonNumber) === 1);
+    const previewPercent = hasPreview && lessonCount > 0 ? Math.round(100 / lessonCount) : 0;
+    detailProgressLabel.textContent = "Доступность уроков";
+    detailLessons.textContent = hasPreview
+      ? `1 из ${lessonCount} ${getLessonGenitiveWord(lessonCount)} открыт`
+      : "Открытых уроков пока нет";
+    detailProgressText.textContent = hasPreview
+      ? getCourseAccessMessage(course?.enrollmentStatus)
+      : "Публикация пробного урока ожидается";
     donut.style.setProperty("--value", String(previewPercent));
     donut.querySelector("span").textContent = `${previewPercent}%`;
+    if (hasPreview && openPreview) {
+      const firstLessonTitle = lessonList.querySelector("[data-preview-lesson] .lesson-copy h3");
+      if (firstLessonTitle) {
+        firstLessonTitle.textContent = `Пробный урок · ${firstLessonTitle.textContent}`;
+        firstLessonTitle.tabIndex = -1;
+      }
+    } else if (!hasPreview) {
+      const notice = '<p class="resource-empty">Пробный урок пока не опубликован. Выберите другой курс в каталоге.</p>';
+      if (lessons.length) {
+        lessonList.insertAdjacentHTML("afterbegin", notice);
+      } else {
+        lessonList.innerHTML = notice;
+      }
+    }
     const points = document.querySelector("#detail-points-earned");
     points.textContent = "0";
   }
 
   setCourseLoadStatus("");
+  if (focusHeading && document.activeElement === coursePage) {
+    const trialTitle = currentCourseView === "lessons" ? lessonList.querySelector("h3[tabindex='-1']") : null;
+    (trialTitle || detailTitle).focus({ preventScroll: true });
+  }
   if (savedScroll > initialScroll && window.scrollY === initialScroll) {
     window.scrollTo({ top: savedScroll, behavior: "instant" });
   }
@@ -11552,7 +11610,10 @@ setAccountTab(currentAccountTab);
 openStudyControls.forEach((control) => {
   control.addEventListener("click", (event) => {
     event.preventDefault();
-    openStudy(control.dataset.studyTab || "owned");
+    openStudy(control.dataset.studyTab || "owned", {
+      chooseTrial: control.hasAttribute("data-choose-trial"),
+      focusHeading: control.hasAttribute("data-focus-study"),
+    });
   });
 });
 
@@ -11622,36 +11683,30 @@ sideLinks.forEach((link) => {
   }
 });
 
-courseCards.forEach((card) => {
-  const courseKey = card.dataset.course;
-
-  card.addEventListener("click", (event) => {
-    if (event.target.closest(".course-actions")) {
-      return;
-    }
-
-    openCourse(courseKey);
-  });
-
-  card.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      openCourse(courseKey);
-    }
-  });
+homeCourseButtons.forEach((button) => {
+  button.addEventListener("click", () => openCourse(button.dataset.course, "lessons", { focusHeading: true }));
 });
 
 courseActionButtons.forEach((button) => {
-  button.addEventListener("click", (event) => {
-    event.stopPropagation();
+  button.addEventListener("click", () => {
     const card = button.closest("[data-course]");
-    const courseKey = card?.dataset.course;
-    const viewName = button.dataset.courseAction || "lessons";
-
-    if (courseKey) {
-      openCourse(courseKey, viewName);
-    }
+    const viewName = button.dataset.courseAction;
+    openCourse(card.dataset.course, viewName, {
+      focusHeading: true,
+      openPreview: viewName === "lessons" && card.dataset.owned !== "true",
+    });
   });
+});
+
+courseSignIn.addEventListener("click", () => {
+  openAccount({ returnCourseKey: currentCourseKey });
+  setAuthMode("student");
+  loginForm?.querySelector("input")?.focus({ preventScroll: true });
+});
+
+returnToCourse.addEventListener("click", () => {
+  const courseKey = returnToCourse.dataset.courseKey;
+  openCourse(courseKey, "lessons", { focusHeading: true, openPreview: !getAccountCourse(courseKey)?.isOwned });
 });
 
 courseViewButtons.forEach((button) => {
@@ -12700,11 +12755,11 @@ function restoreRoute() {
       setAuthMode("staff");
       showRouteNotice("Войдите в аккаунт сотрудника, чтобы открыть этот раздел.");
     } else if (hash.startsWith("#course-") && hash.length > "#course-".length) {
-      openCourse(hash.slice("#course-".length), saved?.courseView);
+      openCourse(hash.slice("#course-".length), saved?.courseView, { openPreview: saved?.openPreview });
     } else {
       switch (hash) {
         case "#study":
-          openStudy(saved?.studyTab);
+          openStudy(saved?.studyTab, { chooseTrial: saved?.chooseTrial });
           break;
         case "#library":
           openLibrary();
@@ -12719,7 +12774,7 @@ function restoreRoute() {
           openPoints();
           break;
         case "#account":
-          openAccount();
+          openAccount({ returnCourseKey: saved?.returnCourseKey });
           break;
         default:
           openHome();

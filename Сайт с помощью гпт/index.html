@@ -9,7 +9,7 @@
       content="Yaroslav Tutor Academy: личный кабинет для курсов, уроков, домашних заданий, конспектов и трансляций."
     />
     <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
-    <link rel="stylesheet" href="styles.css?v=team-crm-refine-20260729" />
+    <link rel="stylesheet" href="styles.css?v=yar-18" />
   </head>
   <body>
     <svg class="icon-sprite" aria-hidden="true" focusable="false">
@@ -232,6 +232,15 @@
                     Уроки, конспекты и домашние задания собраны в одну систему: ученик видит путь,
                     сдаёт работы, получает проверку и постепенно учится объяснять решение своими словами.
                   </p>
+                  <div class="home-hero-actions">
+                    <button class="home-summary__button" type="button" data-open-study data-study-tab="all" data-choose-trial>
+                      <svg><use href="#icon-play" /></svg>
+                      Выбрать пробный урок
+                    </button>
+                    <button class="home-summary__ghost" type="button" data-open-study>
+                      Перейти к учёбе
+                    </button>
+                  </div>
                 </div>
                 <div class="home-hero-side">
                   <div class="home-concept-map" aria-hidden="true">
@@ -244,15 +253,6 @@
                     <span class="map-card map-card--model">модель</span>
                     <span class="map-card map-card--practice">практика</span>
                   </div>
-                  <div class="home-hero-actions">
-                    <button class="home-summary__button" type="button" data-open-study>
-                      <svg><use href="#icon-book" /></svg>
-                      Перейти к учёбе
-                    </button>
-                    <button class="home-summary__ghost" type="button" data-open-study data-study-tab="all">
-                      Посмотреть пробные уроки
-                    </button>
-                  </div>
                 </div>
               </section>
 
@@ -260,7 +260,7 @@
                 <article class="panel">
                   <svg><use href="#icon-play" /></svg>
                   <strong>1-й</strong>
-                  <span>урок любого курса открыт бесплатно</span>
+                  <span>опубликованный урок курса можно попробовать бесплатно</span>
                 </article>
                 <article class="panel">
                   <svg><use href="#icon-file" /></svg>
@@ -277,7 +277,7 @@
               <section class="panel home-proof-panel">
                 <div class="home-section-title">
                   <h2>Сначала разбираемся, потом ускоряемся</h2>
-                  <button type="button" data-open-study data-study-tab="all">Открыть пробные уроки</button>
+                  <button type="button" data-open-study data-study-tab="all" data-choose-trial>Открыть пробные уроки</button>
                 </div>
                 <div class="home-proof-grid">
                   <article>
@@ -490,8 +490,8 @@
           <section class="page-grid study-page is-hidden" data-page="study" aria-hidden="true">
             <div class="primary-column">
               <header class="page-heading">
-                <h1>Учёба</h1>
-                <p>Курсы, уроки, домашки, конспекты и трансляции</p>
+                <h1 id="study-title" tabindex="-1">Учёба</h1>
+                <p id="study-description">Курсы, уроки, домашки, конспекты и трансляции</p>
               </header>
 
               <div class="tabs" role="tablist" aria-label="Курсы">
@@ -535,11 +535,8 @@
               </section>
 
               <div class="course-grid" id="course-grid" aria-live="polite">
-                <article class="course-card" tabindex="0" role="button" data-course="math" data-subject="math" data-goal="ege" data-owned="false" aria-label="Открыть курс ЕГЭ Математика">
-                  <span class="course-badge course-badge--preview">1 урок открыт</span>
-                  <button class="card-chevron" type="button" aria-label="Открыть ЕГЭ Математика">
-                    <svg><use href="#icon-chevron" /></svg>
-                  </button>
+                <article class="course-card" data-course="math" data-subject="math" data-goal="ege" data-owned="false">
+                  <span class="course-badge course-badge--preview">Пробный доступ</span>
                   <div class="course-card__body">
                     <div class="course-illustration illustration-math" aria-hidden="true">
                       <svg class="course-illustration__icon"><use href="#course-math" /></svg>
@@ -553,7 +550,7 @@
                       </div>
                     </div>
                   </div>
-                  <div class="course-actions" aria-label="Материалы курса">
+                  <div class="course-actions" role="group" aria-label="Материалы курса">
                     <button type="button" data-course-action="lessons"><svg><use href="#icon-play" /></svg>4 урока</button>
                     <button type="button" data-course-action="homework"><svg><use href="#icon-clipboard" /></svg>ДЗ</button>
                     <button type="button" data-course-action="notes"><svg><use href="#icon-file" /></svg>Конспекты</button>
@@ -561,11 +558,8 @@
                   </div>
                 </article>
 
-                <article class="course-card" tabindex="0" role="button" data-course="russian" data-subject="russian" data-goal="ege" data-owned="false" aria-label="Открыть курс ЕГЭ Русский язык">
-                  <span class="course-badge course-badge--preview">1 урок открыт</span>
-                  <button class="card-chevron" type="button" aria-label="Открыть ЕГЭ Русский язык">
-                    <svg><use href="#icon-chevron" /></svg>
-                  </button>
+                <article class="course-card" data-course="russian" data-subject="russian" data-goal="ege" data-owned="false">
+                  <span class="course-badge course-badge--preview">Пробный доступ</span>
                   <div class="course-card__body">
                     <div class="course-illustration illustration-russian" aria-hidden="true">
                       <svg class="course-illustration__icon"><use href="#course-russian" /></svg>
@@ -579,7 +573,7 @@
                       </div>
                     </div>
                   </div>
-                  <div class="course-actions" aria-label="Материалы курса">
+                  <div class="course-actions" role="group" aria-label="Материалы курса">
                     <button type="button" data-course-action="lessons"><svg><use href="#icon-play" /></svg>4 урока</button>
                     <button type="button" data-course-action="homework"><svg><use href="#icon-clipboard" /></svg>ДЗ</button>
                     <button type="button" data-course-action="notes"><svg><use href="#icon-file" /></svg>Конспекты</button>
@@ -587,11 +581,8 @@
                   </div>
                 </article>
 
-                <article class="course-card" tabindex="0" role="button" data-course="informatics" data-subject="informatics" data-goal="ege" data-owned="false" aria-label="Открыть курс ЕГЭ Информатика">
-                  <span class="course-badge course-badge--preview">1 урок открыт</span>
-                  <button class="card-chevron" type="button" aria-label="Открыть ЕГЭ Информатика">
-                    <svg><use href="#icon-chevron" /></svg>
-                  </button>
+                <article class="course-card" data-course="informatics" data-subject="informatics" data-goal="ege" data-owned="false">
+                  <span class="course-badge course-badge--preview">Пробный доступ</span>
                   <div class="course-card__body">
                     <div class="course-illustration illustration-code" aria-hidden="true">
                       <svg class="course-illustration__icon"><use href="#course-code" /></svg>
@@ -605,7 +596,7 @@
                       </div>
                     </div>
                   </div>
-                  <div class="course-actions" aria-label="Материалы курса">
+                  <div class="course-actions" role="group" aria-label="Материалы курса">
                     <button type="button" data-course-action="lessons"><svg><use href="#icon-play" /></svg>4 урока</button>
                     <button type="button" data-course-action="homework"><svg><use href="#icon-clipboard" /></svg>ДЗ</button>
                     <button type="button" data-course-action="notes"><svg><use href="#icon-file" /></svg>Конспекты</button>
@@ -613,11 +604,8 @@
                   </div>
                 </article>
 
-                <article class="course-card" tabindex="0" role="button" data-course="physics" data-subject="physics" data-goal="ege" data-owned="false" aria-label="Открыть курс ЕГЭ Физика">
-                  <span class="course-badge course-badge--preview">1 урок открыт</span>
-                  <button class="card-chevron" type="button" aria-label="Открыть ЕГЭ Физика">
-                    <svg><use href="#icon-chevron" /></svg>
-                  </button>
+                <article class="course-card" data-course="physics" data-subject="physics" data-goal="ege" data-owned="false">
+                  <span class="course-badge course-badge--preview">Пробный доступ</span>
                   <div class="course-card__body">
                     <div class="course-illustration illustration-physics" aria-hidden="true">
                       <svg class="course-illustration__icon"><use href="#course-physics" /></svg>
@@ -631,7 +619,7 @@
                       </div>
                     </div>
                   </div>
-                  <div class="course-actions" aria-label="Материалы курса">
+                  <div class="course-actions" role="group" aria-label="Материалы курса">
                     <button type="button" data-course-action="lessons"><svg><use href="#icon-play" /></svg>4 урока</button>
                     <button type="button" data-course-action="homework"><svg><use href="#icon-clipboard" /></svg>ДЗ</button>
                     <button type="button" data-course-action="notes"><svg><use href="#icon-file" /></svg>Конспекты</button>
@@ -639,10 +627,7 @@
                   </div>
                 </article>
 
-                <article class="course-card is-hidden" tabindex="0" role="button" data-course="english" data-subject="english" data-goal="ege" data-catalog="true" aria-hidden="true" aria-label="Открыть курс ЕГЭ Английский язык">
-                  <button class="card-chevron" type="button" aria-label="Открыть ЕГЭ Английский язык">
-                    <svg><use href="#icon-chevron" /></svg>
-                  </button>
+                <article class="course-card is-hidden" data-course="english" data-subject="english" data-goal="ege" data-catalog="true" aria-hidden="true">
                   <div class="course-card__body">
                     <div class="course-illustration illustration-russian" aria-hidden="true">
                       <svg class="course-illustration__icon"><use href="#course-russian" /></svg>
@@ -656,7 +641,7 @@
                       </div>
                     </div>
                   </div>
-                  <div class="course-actions" aria-label="Материалы курса">
+                  <div class="course-actions" role="group" aria-label="Материалы курса">
                     <button type="button" data-course-action="lessons"><svg><use href="#icon-play" /></svg>4 урока</button>
                     <button type="button" data-course-action="homework"><svg><use href="#icon-clipboard" /></svg>ДЗ</button>
                     <button type="button" data-course-action="notes"><svg><use href="#icon-file" /></svg>Конспекты</button>
@@ -664,10 +649,7 @@
                   </div>
                 </article>
 
-                <article class="course-card is-hidden" tabindex="0" role="button" data-course="ogeMath" data-subject="math" data-goal="oge" data-catalog="true" aria-hidden="true" aria-label="Открыть курс ОГЭ Математика">
-                  <button class="card-chevron" type="button" aria-label="Открыть ОГЭ Математика">
-                    <svg><use href="#icon-chevron" /></svg>
-                  </button>
+                <article class="course-card is-hidden" data-course="ogeMath" data-subject="math" data-goal="oge" data-catalog="true" aria-hidden="true">
                   <div class="course-card__body">
                     <div class="course-illustration illustration-math" aria-hidden="true">
                       <svg class="course-illustration__icon"><use href="#course-math" /></svg>
@@ -681,7 +663,7 @@
                       </div>
                     </div>
                   </div>
-                  <div class="course-actions" aria-label="Материалы курса">
+                  <div class="course-actions" role="group" aria-label="Материалы курса">
                     <button type="button" data-course-action="lessons"><svg><use href="#icon-play" /></svg>4 урока</button>
                     <button type="button" data-course-action="homework"><svg><use href="#icon-clipboard" /></svg>ДЗ</button>
                     <button type="button" data-course-action="notes"><svg><use href="#icon-file" /></svg>Конспекты</button>
@@ -841,28 +823,8 @@
                 <p>Быстрые контакты по урокам, доступам, домашним заданиям и оплате</p>
               </header>
 
-              <section class="support-actions">
-                <a class="support-action panel" href="https://t.me/" target="_blank" rel="noopener noreferrer">
-                  <svg><use href="#icon-telegram" /></svg>
-                  <span>
-                    <strong>Telegram</strong>
-                    <small>Ответим в течение учебного дня</small>
-                  </span>
-                </a>
-                <a class="support-action panel" href="mailto:support@example.com">
-                  <svg><use href="#icon-message" /></svg>
-                  <span>
-                    <strong>Email</strong>
-                    <small>support@example.com</small>
-                  </span>
-                </a>
-                <a class="support-action panel" href="tel:+79000000000">
-                  <svg><use href="#icon-headset" /></svg>
-                  <span>
-                    <strong>Телефон</strong>
-                    <small>+7 900 000-00-00</small>
-                  </span>
-                </a>
+              <section class="panel guest-path-panel" aria-label="Каналы поддержки">
+                <p>Прямой канал пока не настроен. По вопросам об уроках и доступе воспользуйтесь формой обращения ниже.</p>
               </section>
 
               <section class="panel support-form-panel">
@@ -926,6 +888,7 @@
               <header class="page-heading">
                 <h1 id="account-page-title">Аккаунт</h1>
                 <p id="account-page-description">Профиль, прогресс, статус и друзья</p>
+                <button class="home-summary__ghost is-hidden" type="button" id="return-to-course">Вернуться к курсу</button>
               </header>
 
               <div class="account-tabs" role="tablist" aria-label="Разделы аккаунта">
@@ -1122,7 +1085,7 @@
           <section class="page-grid course-page is-hidden" data-page="course" aria-hidden="true">
             <div class="primary-column">
               <nav class="breadcrumbs" aria-label="Хлебные крошки">
-                <button type="button" data-open-study>Учёба</button>
+                <button type="button" data-open-study data-study-tab="all" data-focus-study>Все курсы</button>
                 <span>/</span>
                 <span id="breadcrumb-course">ЕГЭ Математика</span>
               </nav>
@@ -1134,17 +1097,22 @@
                   <svg class="course-illustration__icon"><use href="#course-math" /></svg>
                 </div>
                 <div>
-                  <h1 id="detail-title">ЕГЭ Математика</h1>
+                  <h1 id="detail-title" tabindex="-1">ЕГЭ Математика</h1>
                   <p id="detail-description">Уроки, записи, конспекты и домашние задания</p>
                 </div>
               </header>
+
+              <section class="panel guest-path-panel is-hidden" id="course-preview-access" aria-label="Доступ к курсу">
+                <p>Первый опубликованный урок можно посмотреть бесплатно. Остальные материалы открываются после получения доступа к курсу.</p>
+                <button class="home-summary__ghost" type="button" id="course-sign-in">Войти в аккаунт</button>
+              </section>
 
               <section class="stats-strip" data-course-content aria-label="Статистика курса">
                 <article>
                   <svg class="blue"><use href="#icon-book" /></svg>
                   <div>
                     <span>Пройдено</span>
-                    <strong id="detail-lessons">1 из 4 уроков открыт</strong>
+                    <strong id="detail-lessons">Доступность уроков пока неизвестна</strong>
                   </div>
                 </article>
                 <article>
@@ -1253,12 +1221,12 @@
               <section class="panel course-progress-panel">
                 <h2>Курс</h2>
                 <div class="donut-row">
-                  <div class="donut" style="--value: 33">
-                    <span>33%</span>
+                  <div class="donut" style="--value: 0">
+                    <span>—</span>
                   </div>
                   <div>
-                    <span>Прогресс курса</span>
-                    <strong id="detail-progress-text">Остальные уроки откроются после регистрации</strong>
+                    <span id="detail-progress-label">Прогресс курса</span>
+                    <strong id="detail-progress-text">Для остальных уроков нужен доступ к курсу</strong>
                   </div>
                 </div>
               </section>
@@ -1308,7 +1276,7 @@
       </section>
     </div>
 
-    <script src="script.js?v=yar-139-message-drafts"></script>
+    <script src="script.js?v=yar-144"></script>
   </body>
 </html>
 
