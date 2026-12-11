@@ -16,14 +16,23 @@ const lessons = [1, 2].map(number => ({
   notesUrl: origin + "/fixture/notes/" + number,
 }));
 
-async function verifyReturnDuringLogin(browser, width) {
+async function verifyCourseAfterLogin(browser, width, guestResponseOrder) {
   const page = await browser.newPage({ viewport: { width, height: 900 } });
   let finishLogin;
   let finishGuestRequest;
+  let finishOwnerRequest;
   let loginStarted = false;
-  let authenticated = false;
   const loginGate = new Promise(resolve => { finishLogin = resolve; });
   const guestGate = new Promise(resolve => { finishGuestRequest = resolve; });
+  const ownerGate = new Promise(resolve => { finishOwnerRequest = resolve; });
+  async function releaseGuestResponse() {
+    const guestResponse = page.waitForResponse(response =>
+      new URL(response.url()).pathname === "/api/courses/math/lessons"
+      && !response.request().headers()["x-auth-token"], { timeout: 5000 });
+    finishGuestRequest();
+    const response = await guestResponse;
+    assert.equal((await response.json()).course.isOwned, false);
+  }
   try {
     await page.route("**/*", async route => {
       const url = new URL(route.request().url());
@@ -31,13 +40,14 @@ async function verifyReturnDuringLogin(browser, width) {
       if (url.pathname === "/api/auth/login") {
         loginStarted = true;
         await loginGate;
-        authenticated = true;
         return route.fulfill({ json: account });
       }
-      if (url.pathname === "/api/account" && authenticated) return route.fulfill({ json: account });
+      const ownerRequest = route.request().headers()["x-auth-token"] === account.account.authToken;
+      if (url.pathname === "/api/account" && ownerRequest) return route.fulfill({ json: account });
       if (url.pathname === "/api/courses/math/lessons") {
-        const course = authenticated ? ownerCourse : guestCourse;
-        if (loginStarted && !authenticated) await guestGate;
+        const course = ownerRequest ? ownerCourse : guestCourse;
+        if (ownerRequest && guestResponseOrder === "before owner response") await ownerGate;
+        if (loginStarted && !ownerRequest) await guestGate;
         return route.fulfill({ json: { course, lessons } });
       }
       if (url.pathname.startsWith("/api/")) return route.fulfill({ status: 404, json: {} });
@@ -57,23 +67,43 @@ async function verifyReturnDuringLogin(browser, width) {
     await loginRequest;
 
     const back = page.locator("#return-to-course");
-    if (await back.isEnabled()) {
-      const returningRequest = page.waitForRequest("**/api/courses/math/lessons", { timeout: 1000 }).catch(() => null);
+    const returnDuringLogin = guestResponseOrder !== null;
+    let courseEntry;
+    if (returnDuringLogin) {
+      const returningRequest = page.waitForRequest("**/api/courses/math/lessons", { timeout: 5000 });
       await back.press("Enter");
-      await returningRequest;
+      assert.equal((await returningRequest).headers()["x-auth-token"], undefined);
+      courseEntry = await page.evaluate(() => history.state.tutorRoute.id);
     }
     finishLogin();
     await page.getByText("Вход выполнен.", { exact: true }).waitFor({ state: "attached" });
-    finishGuestRequest();
-    if (!new URL(page.url()).hash.startsWith("#course-")) await back.press("Enter");
+    if (!returnDuringLogin) await back.press("Enter");
+    if (guestResponseOrder === "before owner response") {
+      await releaseGuestResponse();
+      finishOwnerRequest();
+    }
 
     await page.locator("#course-load-status").waitFor({ state: "hidden", timeout: 5000 });
     const secondLesson = page.locator("#lesson-list article").nth(1);
     const notes = secondLesson.getByRole("button", { name: "Конспект", exact: true });
     assert.equal(await notes.isEnabled(), true, "The signed-in course owner can open material from lesson 2");
+    assert.equal(new URL(page.url()).hash, "#course-math");
+    if (guestResponseOrder === "after owner response") {
+      await releaseGuestResponse();
+      assert.equal(await notes.isEnabled(), true, "A late guest response must preserve owner materials");
+    }
+    if (returnDuringLogin) assert.equal(await page.evaluate(() => history.state.tutorRoute.id), courseEntry);
+
+    await page.goBack();
+    await page.waitForURL("**/#account");
+    await page.goForward();
+    await page.waitForURL("**/#course-math");
+    await notes.waitFor({ state: "visible" });
+    assert.equal(await notes.isEnabled(), true);
   } finally {
     finishLogin();
     finishGuestRequest();
+    finishOwnerRequest();
     await page.close();
   }
 }
@@ -83,12 +113,15 @@ async function main() {
   const failures = [];
   try {
     for (const width of [390, 1440]) {
-      try {
-        await verifyReturnDuringLogin(browser, width);
-        console.log("PASS", width, "px");
-      } catch (error) {
-        failures.push(error);
-        console.error("FAIL", width, "px:", error.message);
+      for (const guestResponseOrder of ["after owner response", "before owner response", null]) {
+        const scenario = guestResponseOrder ? `guest response ${guestResponseOrder}` : "return after sign-in";
+        try {
+          await verifyCourseAfterLogin(browser, width, guestResponseOrder);
+          console.log("PASS", width, "px", scenario);
+        } catch (error) {
+          failures.push(error);
+          console.error("FAIL", width, "px", scenario, error.message);
+        }
       }
     }
   } finally {

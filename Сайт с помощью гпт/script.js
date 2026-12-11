@@ -3002,6 +3002,7 @@ async function submitAuthForm(event, endpoint, pendingText, successText) {
     studentShopRequest = null;
     shopActions.student = null;
     shopPreviewCodes.student = "";
+    const previousAuthToken = getCurrentAuthToken();
     saveStoredAccount(account);
     showSessionNotice("student");
     setAuthMode("student");
@@ -3013,6 +3014,12 @@ async function submitAuthForm(event, endpoint, pendingText, successText) {
       shopLoginRequested = false;
       openPoints();
     } else {
+      if (isPageVisible("course") && getCurrentAuthToken() !== previousAuthToken) {
+        openCourse(currentCourseKey, currentCourseView, {
+          openPreview: activeRoute?.openPreview,
+          focusHeading: document.activeElement === coursePage,
+        });
+      }
       loadShop();
     }
     loadMessages();
