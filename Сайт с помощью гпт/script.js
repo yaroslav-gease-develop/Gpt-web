@@ -8281,13 +8281,19 @@ async function loadMessages(conversationId = currentConversationId, options = {}
     if (!isCurrent()) {
       return null;
     }
-    if (response.status === 401 || response.status === 403) {
-      if (response.status === 401) {
-        // Let the account endpoints reconcile the session as they do elsewhere.
-        void (hasAuthenticatedStaff() ? loadStaffMe() : loadAccount());
-      }
+    if (response.status === 401) {
+      // Let the account endpoints reconcile the session as they do elsewhere.
+      void (hasAuthenticatedStaff() ? loadStaffMe() : loadAccount());
       resetMessageView();
       setMessageStatus("Доступ к сообщениям недоступен. Проверьте вход и повторите.", "error", true);
+      return null;
+    }
+    if (response.status === 403) {
+      messageSelection += 1;
+      latestMessages = null;
+      messageStartModalOpen = false;
+      renderMessages(null);
+      setMessageStatus("Доступ к сообщениям недоступен. Повторите, когда доступ восстановится.", "error", true);
       return null;
     }
     const payload = await response.json();

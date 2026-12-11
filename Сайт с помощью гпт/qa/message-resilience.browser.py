@@ -81,6 +81,8 @@ class MessageResilience(unittest.TestCase):
                 route.abort("internetdisconnected")
             elif mode == "500":
                 route.fulfill(status=500, json={})
+            elif mode == "403":
+                route.fulfill(status=403, json={})
             elif mode == "invalid":
                 route.fulfill(json={"messages": ["broken"]})
             elif mode == "hold":
@@ -179,6 +181,39 @@ class MessageResilience(unittest.TestCase):
         expect(self.thread).to_contain_text("История 1")
         self.assertEqual(self.post_count, 2)
 
+    def test_forbidden_refresh_hides_history_and_keeps_session_drafts(self):
+        for role, width in (("Student", 390), ("Teacher", 1440)):
+            with self.subTest(role=role):
+                self.open_messages(role, width)
+                expect(self.thread).to_contain_text("История 1")
+                self.input.fill("Черновик первого чата")
+                self.select_chat(2)
+                expect(self.thread).to_contain_text("История 2")
+                post = self.send("Отправляемый текст")
+                self.input.fill("Черновик второго чата")
+
+                self.next_read = "403"
+                self.refresh.click()
+                expect(self.retry).to_be_visible()
+                expect(self.page.locator("#message-status")).to_contain_text("Доступ к сообщениям")
+                expect(self.thread).not_to_contain_text("История 2")
+                expect(self.page.locator("[data-conversation-id]")).to_have_count(0)
+                expect(self.input).to_have_value("")
+                expect(self.input).to_be_disabled()
+
+                self.retry.click()
+                expect(self.thread).to_contain_text("История 2")
+                expect(self.input).to_have_value("Черновик второго чата")
+                expect(self.form.locator("[type=submit]")).to_be_disabled()
+                expect(self.page.locator("#message-send-status")).to_contain_text("Отправляю сообщение")
+                self.select_chat(1)
+                expect(self.input).to_have_value("Черновик первого чата")
+                post.fulfill(status=201, json={"ok": True, "activeConversationId": 2})
+                self.select_chat(2)
+                expect(self.input).to_have_value("Черновик второго чата")
+                expect(self.page.locator("#message-send-status")).to_contain_text("Сообщение отправлено")
+                self.assertEqual(self.post_count, 1)
+
     def test_logout_invalidates_pending_responses_and_draft(self):
         self.open_messages("Student", 1440)
         expect(self.thread).to_contain_text("История 1")
@@ -193,6 +228,30 @@ class MessageResilience(unittest.TestCase):
         expect(self.thread).not_to_contain_text("Ответ после выхода")
         expect(self.input).to_have_value("")
         expect(self.input).to_be_disabled()
+
+    def test_profile_change_discards_drafts_and_pending_responses_after_forbidden(self):
+        self.open_messages("Student", 390)
+        expect(self.thread).to_contain_text("История 1")
+        post = self.send("Первый профиль")
+        self.next_read = "403"
+        self.refresh.click()
+        expect(self.retry).to_be_visible()
+
+        self.next_read = "hold"
+        self.retry.click()
+        self.wait_for_routes(self.pending_reads)
+        self.profile = {
+            "student": {"studentId": 2}, "account": {"authToken": "fixture-new-student"}
+        }
+        self.page.evaluate("profile => { saveStoredAccount(profile); void loadMessages(); }", self.profile)
+        self.pending_reads.pop(0).fulfill(json=self.history(1, "Ответ старого профиля"))
+        post.fulfill(status=201, json={"ok": True, "activeConversationId": 1})
+        expect(self.thread).to_contain_text("История 1")
+        expect(self.thread).not_to_contain_text("Ответ старого профиля")
+        expect(self.input).to_have_value("")
+        expect(self.form.locator("[type=submit]")).to_be_enabled()
+        expect(self.page.locator("#message-send-status")).to_have_text("")
+        self.assertEqual(self.post_count, 1)
 
 
 if __name__ == "__main__":
