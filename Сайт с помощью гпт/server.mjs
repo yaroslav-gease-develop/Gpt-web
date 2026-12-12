@@ -4899,6 +4899,24 @@ async function buildAdminWorkspace(staff) {
 
   const teachers = await dbQuery(
     `
+      WITH teacher_homework_totals AS (
+        SELECT
+          COALESCE(ha.teacher_id, ce.teacher_id, c.teacher_id) AS teacher_id,
+          COUNT(DISTINCT ha.id) FILTER (
+            WHERE ha.status <> 'Cancelled'
+              AND (ha.status IN ('Submitted', 'Checked') OR hs.status IN ('Submitted', 'Checked'))
+          )::integer AS submitted,
+          COUNT(DISTINCT ha.id) FILTER (
+            WHERE ha.status <> 'Cancelled' AND (ha.status = 'Checked' OR hs.status = 'Checked')
+          )::integer AS checked,
+          AVG(hs.score) FILTER (WHERE hs.status = 'Checked') AS average_score
+        FROM homework_assignments ha
+        JOIN homework_templates ht ON ht.id = ha.template_id
+        JOIN courses c ON c.id = ht.course_id
+        LEFT JOIN course_enrollments ce ON ce.id = ha.enrollment_id
+        LEFT JOIN homework_submissions hs ON hs.assignment_id = ha.id
+        GROUP BY COALESCE(ha.teacher_id, ce.teacher_id, c.teacher_id)
+      )
       SELECT
         t.id AS "teacherId",
         t.first_name AS "firstName",
@@ -4937,39 +4955,9 @@ async function buildAdminWorkspace(staff) {
             AND COALESCE(ce.teacher_id, c.teacher_id) = t.id
             AND COALESCE(ce.curator_id, c.curator_id) IS NOT NULL
         ) AS "curatorsCount",
-        (
-          SELECT COUNT(DISTINCT ha.id)::integer
-          FROM homework_assignments ha
-          JOIN homework_templates ht ON ht.id = ha.template_id
-          JOIN courses c ON c.id = ht.course_id
-          LEFT JOIN course_enrollments ce ON ce.id = ha.enrollment_id
-          LEFT JOIN homework_submissions hs ON hs.assignment_id = ha.id
-          WHERE ha.status <> 'Cancelled'
-            AND COALESCE(ha.teacher_id, ce.teacher_id, c.teacher_id) = t.id
-            AND (ha.status IN ('Submitted', 'Checked') OR hs.status IN ('Submitted', 'Checked'))
-        ) AS "homeworkSubmitted",
-        (
-          SELECT COUNT(DISTINCT ha.id)::integer
-          FROM homework_assignments ha
-          JOIN homework_templates ht ON ht.id = ha.template_id
-          JOIN courses c ON c.id = ht.course_id
-          LEFT JOIN course_enrollments ce ON ce.id = ha.enrollment_id
-          LEFT JOIN homework_submissions hs ON hs.assignment_id = ha.id
-          WHERE ha.status <> 'Cancelled'
-            AND COALESCE(ha.teacher_id, ce.teacher_id, c.teacher_id) = t.id
-            AND (ha.status = 'Checked' OR hs.status = 'Checked')
-        ) AS "homeworkChecked",
-        COALESCE((
-          SELECT AVG(hs.score)
-          FROM homework_assignments ha
-          JOIN homework_templates ht ON ht.id = ha.template_id
-          JOIN courses c ON c.id = ht.course_id
-          LEFT JOIN course_enrollments ce ON ce.id = ha.enrollment_id
-          JOIN homework_submissions hs ON hs.assignment_id = ha.id
-          WHERE COALESCE(ha.teacher_id, ce.teacher_id, c.teacher_id) = t.id
-            AND hs.status = 'Checked'
-            AND hs.score IS NOT NULL
-        ), 0) AS "averageHomeworkScore",
+        COALESCE(hw.submitted, 0) AS "homeworkSubmitted",
+        COALESCE(hw.checked, 0) AS "homeworkChecked",
+        COALESCE(hw.average_score, 0) AS "averageHomeworkScore",
         COALESCE((
           SELECT AVG(review_rating)
           FROM (
@@ -5000,6 +4988,7 @@ async function buildAdminWorkspace(staff) {
           ) ratings
         ), t.average_rating, 0) AS rating
       FROM teachers t
+      LEFT JOIN teacher_homework_totals hw ON hw.teacher_id = t.id
       LEFT JOIN staff_accounts sa ON sa.role = 'Teacher' AND sa.teacher_id = t.id
       WHERE t.active = TRUE
       ORDER BY t.id
