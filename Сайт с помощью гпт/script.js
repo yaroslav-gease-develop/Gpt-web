@@ -6934,7 +6934,7 @@ function renderAdminTeacherForm(teacher = {}) {
       <label>Email<input name="email" type="email" value="${escapeHtml(teacher.email || "")}" placeholder="Пока неизвестно" /></label>
       <label>Telegram<input name="telegramLink" type="url" value="${escapeHtml(teacher.telegram || "")}" placeholder="Пока неизвестно" /></label>
       <label>Логин<input name="login" type="text" value="${escapeHtml(teacher.login || "")}" placeholder="Пока неизвестно" /></label>
-      <label>Новый пароль<input name="password" type="password" minlength="6" placeholder="${teacher.teacherId ? "Оставьте пустым, чтобы не менять" : "teacher123 по умолчанию"}" /></label>
+      <label>Новый пароль<input name="password" type="password" minlength="6" placeholder="${teacher.login ? "Оставьте пустым, чтобы не менять" : "Для нового логина — от 6 символов"}" /></label>
       <button type="submit"><svg><use href="#icon-upload" /></svg>${teacher.teacherId ? "Сохранить преподавателя" : "Добавить преподавателя"}</button>
       <p class="staff-form-status" aria-live="polite"></p>
     </form>
@@ -7011,7 +7011,7 @@ function renderAdminCuratorForm(curator = {}) {
       <label>Email<input name="email" type="email" value="${escapeHtml(curator.email || "")}" placeholder="Пока неизвестно" /></label>
       <label>Telegram<input name="telegramLink" type="url" value="${escapeHtml(curator.telegram || "")}" placeholder="Пока неизвестно" /></label>
       <label>Логин<input name="login" type="text" value="${escapeHtml(curator.login || "")}" placeholder="Пока неизвестно" /></label>
-      <label>Новый пароль<input name="password" type="password" minlength="6" placeholder="${curator.curatorId ? "Оставьте пустым, чтобы не менять" : "curator123 по умолчанию"}" /></label>
+      <label>Новый пароль<input name="password" type="password" minlength="6" placeholder="${curator.login ? "Оставьте пустым, чтобы не менять" : "Для нового логина — от 6 символов"}" /></label>
       <label>Преподаватели<select name="teacherIds" multiple size="4">${renderAdminTeacherMultiOptions(teacherIds)}</select></label>
       <button type="submit"><svg><use href="#icon-upload" /></svg>${curator.curatorId ? "Сохранить" : "Добавить"}</button>
       <p class="staff-form-status" aria-live="polite"></p>

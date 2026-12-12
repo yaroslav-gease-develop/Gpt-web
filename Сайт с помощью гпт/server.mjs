@@ -48,11 +48,6 @@ app.use((request, response, next) => {
   next();
 });
 
-const teacherPassword = hashPassword("teacher123");
-const curatorPassword = hashPassword("curator123");
-const adminPassword = hashPassword("admin123");
-const studentPassword = hashPassword("student123");
-
 function asyncRoute(handler) {
   return (request, response, next) => {
     Promise.resolve(handler(request, response, next)).catch(next);
@@ -611,7 +606,19 @@ async function runRuntimeMigrations(client) {
   `);
 }
 
+function readDemoPasswordHash(name) {
+  const password = process.env[name];
+  if (!password || password.trim().length < 6) {
+    throw new Error(`${name} must contain a password of at least six characters.`);
+  }
+  return hashPassword(password);
+}
+
 async function seedDatabase() {
+  const teacherPassword = readDemoPasswordHash("DEMO_TEACHER_PASSWORD");
+  const curatorPassword = readDemoPasswordHash("DEMO_CURATOR_PASSWORD");
+  const adminPassword = readDemoPasswordHash("DEMO_ADMIN_PASSWORD");
+  const studentPassword = readDemoPasswordHash("DEMO_STUDENT_PASSWORD");
   const client = await requireDatabase().connect();
 
   try {
@@ -4212,7 +4219,7 @@ app.post(
         }
 
         const existingAccount = await client.query("SELECT id FROM student_accounts WHERE student_id = $1", [savedStudentId]);
-        const passwordHash = password.length >= 6 ? hashPassword(password) : studentPassword;
+        const passwordHash = password.length >= 6 ? hashPassword(password) : null;
 
         if (existingAccount.rowCount > 0) {
           await client.query(
@@ -4544,9 +4551,8 @@ async function upsertStaffAccountForPerson(client, { role, teacherId = null, cur
 
   const personColumn = role === "Teacher" ? "teacher_id" : "curator_id";
   const personId = role === "Teacher" ? teacherId : curatorId;
-  const defaultHash = role === "Teacher" ? teacherPassword : curatorPassword;
   const hasNewPassword = cleanText(password, 200).length >= 6;
-  const passwordHash = hasNewPassword ? hashPassword(password) : defaultHash;
+  const passwordHash = hasNewPassword ? hashPassword(password) : null;
   const existing = await client.query(`SELECT id FROM staff_accounts WHERE role = $1 AND ${personColumn} = $2`, [role, personId]);
 
   if (existing.rowCount > 0) {
@@ -4562,6 +4568,10 @@ async function upsertStaffAccountForPerson(client, { role, teacherId = null, cur
       [cleanLogin, hasNewPassword, passwordHash, existing.rows[0].id],
     );
     return;
+  }
+
+  if (!hasNewPassword) {
+    throw createHttpError(400, "Для нового аккаунта сотрудника задайте пароль длиной не менее 6 символов.");
   }
 
   await client.query(

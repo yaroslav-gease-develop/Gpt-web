@@ -65,7 +65,7 @@ http://127.0.0.1:8765/
 
 ## Демоданные и проверка запуска
 
-Из папки приложения укажите `DEMO_DATABASE_URL` для отдельной пустой PostgreSQL-базы и выполните `npm run seed:demo`. Команда завершится после установки фикстур. В `NODE_ENV=production` или при совпадении с `DATABASE_URL` команда завершится с ошибкой. Для просмотра фикстур после наполнения отдельно запустите приложение, указав эту тестовую базу как `DATABASE_URL`.
+Из папки приложения укажите `DEMO_DATABASE_URL` для отдельной пустой PostgreSQL-базы. Передайте из защищённого источника или сгенерируйте в тестовой среде четыре пароля длиной от шести символов. Используйте `DEMO_STUDENT_PASSWORD`, `DEMO_TEACHER_PASSWORD`, `DEMO_CURATOR_PASSWORD` и `DEMO_ADMIN_PASSWORD`. Запустите `npm run seed:demo`. Команда завершится после установки фикстур. В `NODE_ENV=production` или при совпадении с `DATABASE_URL` команда завершится с ошибкой. Для просмотра фикстур после наполнения отдельно запустите приложение, указав эту тестовую базу как `DATABASE_URL`. Обычному запуску переменные с паролями демопрофилей не нужны.
 
 Для проверки запуска задайте `STARTUP_TEST_DATABASE_URL` для изолированного PostgreSQL-сервера с правом `CREATEDB` и выполните `npm run test:startup`. Сценарий создаёт временные базы, повторяет миграции и проверяет сохранность записей и ответы readiness при сбоях.
 
@@ -74,25 +74,29 @@ http://127.0.0.1:8765/
 Ученик:
 
 ```text
-student / student123
+student
 ```
 
 Преподаватели:
 
 ```text
-teacher / teacher123
-teacher_russian / teacher123
-teacher_it / teacher123
-teacher_physics / teacher123
+teacher
+teacher_russian
+teacher_it
+teacher_physics
 ```
 
 Кураторы:
 
 ```text
-curator / curator123
-curator_maria / curator123
-curator_ivan / curator123
+curator
+curator_maria
+curator_ivan
 ```
+
+Администраторы: `admin`, `admin_olga`, `admin_nikita`, `vizor_admin`.
+
+При создании логина преподавателя или куратора в админке укажите пароль от шести символов. При редактировании существующего логина пустое поле сохраняет текущий пароль.
 
 ## Что хранится в Neon
 
