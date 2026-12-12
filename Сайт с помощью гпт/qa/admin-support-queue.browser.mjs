@@ -55,10 +55,14 @@ test("admin support queue groups requests and preserves an unsuccessful edit", a
       await page.goto(`${origin}/#staff-support`);
       const queue = page.locator(".admin-support-queue");
       await queue.waitFor();
-      const buttons = queue.getByRole("group").getByRole("button");
+      const buttons = queue.getByRole("group", { name: "Статус обращения", exact: true }).getByRole("button");
       const panel = () => queue.getByRole("region");
       const titles = () => panel().getByRole("heading", { level: 3 }).allTextContents();
-      assert.deepEqual((await buttons.allTextContents()).map((value) => value.trim().replace(/\s+/g, " ")), ["Новые 2", "В работе 1", "Архив 2"]);
+      const groupLabels = () => buttons.evaluateAll((elements) =>
+        elements.map((button) => [...button.children].map((child) => child.textContent.trim())),
+      );
+      const initialLabels = [["Новые", "2"], ["В работе", "1"], ["Архив", "2"]];
+      assert.deepEqual(await groupLabels(), initialLabels);
       assert.deepEqual(await titles(), ["Старое новое", "Новое свежее"]);
       assert.match(await panel().innerText(), /Не обработано[\s\S]*дн назад/);
 
@@ -73,6 +77,7 @@ test("admin support queue groups requests and preserves an unsuccessful edit", a
       await form.locator("[name=adminNote]").fill("Черновик администратора");
       await form.locator("[type=submit]").click();
       await form.getByText("Тестовая ошибка").waitFor();
+      assert.deepEqual(await groupLabels(), initialLabels);
       assert.deepEqual(await titles(), ["Старое новое", "Новое свежее"]);
       assert.equal(await form.locator("[name=adminNote]").inputValue(), "Черновик администратора");
       assert.equal(await form.locator("[name=status]").inputValue(), "In_Progress");
@@ -87,6 +92,7 @@ test("admin support queue groups requests and preserves an unsuccessful edit", a
       failSave = false;
       await form.locator("[type=submit]").click();
       await buttons.nth(1).getByText("2", { exact: true }).waitFor();
+      assert.deepEqual(await groupLabels(), [["Новые", "1"], ["В работе", "2"], ["Архив", "2"]]);
       assert.deepEqual(await titles(), ["Новое свежее"]);
       await buttons.nth(1).click();
       assert.deepEqual(await titles(), ["Старое новое", "Взятое"]);
