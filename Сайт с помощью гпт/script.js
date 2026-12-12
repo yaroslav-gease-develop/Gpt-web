@@ -9611,17 +9611,25 @@ function getLessonHomeworkTaskUrl(lesson) {
   return createLessonSearchUrl(lesson, "домашнее задание");
 }
 
-function formatDate(value) {
+function formatHomeworkDeadline(value, now = Date.now()) {
   if (!value) {
     return "Срок не указан";
   }
 
-  return new Intl.DateTimeFormat("ru-RU", {
-    day: "2-digit",
+  const deadline = new Date(value);
+  if (!Number.isFinite(deadline.getTime())) {
+    return "Срок не удалось определить";
+  }
+
+  const date = new Intl.DateTimeFormat("ru-RU", {
+    day: "numeric",
     month: "long",
+    year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
-  }).format(new Date(value));
+  }).format(deadline);
+
+  return deadline <= now ? `Срок истёк: ${date}` : `Сдать до ${date}`;
 }
 
 function getHomeworkStatusMeta(status) {
@@ -10682,44 +10690,19 @@ function renderLessons(lessons) {
     : '<div class="resource-empty">Уроки для этого курса пока не добавлены.</div>';
 }
 
-function getHomeworkListScoreMeta(lesson, lessonStatus, effectiveStatus) {
-  const checkedScoreText = formatHomeworkScoreText(lesson);
-  const isHomeworkPassed = effectiveStatus === "Checked" && isPassingScore(lesson.homeworkScore ?? lesson.score);
-  const needsHomeworkReview = needsLessonHomeworkReview(lesson);
-
-  if (lessonStatus === "Review_Pending") {
-    return { text: "Разбор скоро", className: "is-red" };
-  }
-
-  if (lessonStatus === "Review_V2_Required") {
-    return { text: "Ждет ДЗ V.2.0", className: "is-red" };
-  }
-
-  if (lessonStatus === "Review_V2_Check") {
-    return { text: "V2 на проверке", className: "is-blue" };
-  }
-
-  if (lessonStatus === "Review_V2_Focus") {
-    return { text: checkedScoreText || "Особое внимание", className: "is-yellow" };
-  }
-
-  if (needsHomeworkReview) {
-    return { text: "Необходим разбор", className: "is-red" };
-  }
-
-  if (checkedScoreText) {
-    return { text: checkedScoreText, className: isPassingScore(getLatestHomeworkGrade(lesson)?.score) ? "is-green" : "is-yellow" };
-  }
-
-  if (isHomeworkSubmitted(lesson)) {
-    return { text: "На проверке", className: "is-blue" };
-  }
-
-  return {
-    text: "Ожидает ссылку",
-    className: effectiveStatus === "Checked" ? (isHomeworkPassed ? "is-green" : "is-yellow") : "is-yellow",
-  };
-}
+const homeworkListActions = {
+  Done: "Посмотреть оценку",
+  Homework_Check: "Открыть отправленную работу",
+  Correction_Required: "Открыть работу над ошибками",
+  Correction_Check: "Открыть отправленное исправление",
+  Correction2_Required: "Открыть вторую работу над ошибками",
+  Correction2_Check: "Открыть второе исправление",
+  Review_Pending: "Открыть историю ДЗ",
+  Review_Required: "Открыть разбор ДЗ",
+  Review_V2_Required: "Сдать ДЗ V2",
+  Review_V2_Check: "Открыть отправленное ДЗ V2",
+  Review_V2_Focus: "Посмотреть оценку",
+};
 
 function renderHomeworks(lessons) {
   const homeworks = lessons.filter(hasHomework);
@@ -10729,34 +10712,36 @@ function renderHomeworks(lessons) {
     return;
   }
 
+  const themeKey = getCourseThemeKey();
+  const now = Date.now();
   homeworkList.innerHTML = homeworks
     .map((lesson) => {
-      const themeKey = getCourseThemeKey();
       const lessonStatus = getLessonLearningStatus(lesson);
-      const lessonMeta = statusMeta[lessonStatus] || statusMeta.Open;
-      const effectiveStatus = getEffectiveHomeworkStatus(lesson);
       const homeworkButton = getHomeworkButtonMeta(lesson);
-      const needsHomeworkReview = needsLessonHomeworkReview(lesson);
-      const correctionMeta = lesson.correctionId ? getCorrectionStatusMeta(lesson.correctionStatus, lesson.correctionScore, lesson.correctionAttempt, needsHomeworkReview) : null;
-      const scoreMeta = getHomeworkListScoreMeta(lesson, lessonStatus, effectiveStatus);
+      const status = lessonStatus === "Done" ? "Проверено" : lessonStatus === "Open"
+        ? (lesson.homeworkAssignmentId ? "Не сдано" : "Не назначено")
+        : (statusMeta[lessonStatus] || statusMeta.Open).label;
+      const action = homeworkListActions[lessonStatus] || (lesson.homeworkAssignmentId ? "Сдать ДЗ" : "Открыть задание");
+      const score = formatHomeworkScoreText(lesson);
 
       return `
         <article class="resource-card" data-course-theme="${escapeHtml(themeKey)}">
           <div>
             <div class="resource-card__meta">
               <span class="resource-chip">Урок ${escapeHtml(lesson.lessonNumber)}</span>
-              <span class="resource-chip ${lessonMeta.className}">${lessonMeta.label}</span>
-              ${correctionMeta ? `<span class="resource-chip ${correctionMeta.className}">${correctionMeta.label}</span>` : ""}
-              <span class="resource-chip">до ${escapeHtml(formatDate(lesson.homeworkDueAt))}</span>
+              <span class="resource-chip">${escapeHtml(formatHomeworkDeadline(lesson.homeworkDueAt, now))}</span>
             </div>
             <h3>${escapeHtml(getHomeworkDisplayTitle(lesson, `ДЗ: ${lesson.lessonTitle}`))}</h3>
             <p>${escapeHtml(getHomeworkDisplayDescription(lesson))}</p>
           </div>
           <div class="resource-card__actions">
-            <button class="${homeworkButton.className}" type="button" data-homework-lesson-id="${escapeHtml(getLessonKey(lesson))}" title="${homeworkButton.title}">
-              <svg><use href="${homeworkButton.icon}" /></svg>${homeworkButton.label}
+            <div class="resource-card__meta">
+              <span class="resource-chip">${escapeHtml(status)}</span>
+              ${score ? `<span class="resource-chip">Последняя оценка: ${score}</span>` : ""}
+            </div>
+            <button class="${homeworkButton.className}" type="button" data-homework-lesson-id="${escapeHtml(getLessonKey(lesson))}">
+              <svg aria-hidden="true"><use href="${homeworkButton.icon}" /></svg>${escapeHtml(action)}
             </button>
-            <span class="resource-chip ${scoreMeta.className}">${escapeHtml(scoreMeta.text)}</span>
           </div>
         </article>
       `;
@@ -11268,7 +11253,7 @@ function openHomeworkModal(lessonKey) {
     <span class="resource-chip ${lessonMeta.className}">${lessonMeta.label}</span>
     ${checkedScoreText ? `<span class="resource-chip ${latestGradePassed ? "is-green" : "is-yellow"}">${checkedScoreText}</span>` : ""}
     ${correctionMeta ? `<span class="resource-chip ${correctionMeta.className}">${correctionMeta.label}</span>` : ""}
-    <span class="resource-chip">до ${escapeHtml(formatDate(lesson.homeworkDueAt))}</span>
+    <span class="resource-chip">${escapeHtml(formatHomeworkDeadline(lesson.homeworkDueAt))}</span>
   `;
 
   homeworkModalActions.innerHTML = `
@@ -11850,6 +11835,9 @@ returnToCourse.addEventListener("click", () => {
 courseViewButtons.forEach((button) => {
   button.addEventListener("click", () => {
     const courseView = button.dataset.courseView || "lessons";
+    if (courseView === "homework" && currentCourseView !== "homework") {
+      renderHomeworks(currentLessons);
+    }
     setCourseView(courseView);
     if (activeRoute?.hash.startsWith("#course-")) {
       updateRouteDetails({ courseView });
