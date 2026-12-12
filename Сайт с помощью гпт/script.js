@@ -3389,7 +3389,7 @@ function openStaffPage(pageName = "messages", options) {
   }
 }
 
-async function loadStaffWorkspace({ silent = false } = {}) {
+async function loadStaffWorkspace({ silent = false, renderIf = () => true, afterRender } = {}) {
   if (!hasAuthenticatedStaff()) {
     return null;
   }
@@ -3417,14 +3417,18 @@ async function loadStaffWorkspace({ silent = false } = {}) {
       throw new SyntaxError();
     }
     latestStaffWorkspace = payload;
+    if (!renderIf()) {
+      return payload;
+    }
     showSessionNotice("workspace");
     setStaffWorkspaceStatus("", "");
     updateStaffWorkspaceHeader(currentStaffPage);
     renderGlobalNotifications();
     renderStaffPage(currentStaffPage);
+    afterRender?.();
     return payload;
   } catch (error) {
-    if (!isCurrent()) {
+    if (!isCurrent() || !renderIf()) {
       return null;
     }
     if (error.status === 401) {
@@ -6319,25 +6323,23 @@ function restoreAdminStudentFormDrafts(drafts = []) {
     return;
   }
 
-  window.requestAnimationFrame(() => {
-    const forms = Array.from(document.querySelectorAll("[data-admin-student-form]"));
+  const forms = Array.from(document.querySelectorAll("[data-admin-student-form]"));
 
-    forms.forEach((form, index) => {
-      const draft = drafts.find((item) => item.key === getAdminStudentFormDraftKey(form, index));
+  forms.forEach((form, index) => {
+    const draft = drafts.find((item) => item.key === getAdminStudentFormDraftKey(form, index));
 
-      if (!draft) {
+    if (!draft) {
+      return;
+    }
+
+    Object.entries(draft.values).forEach(([name, value]) => {
+      const field = form.elements[name];
+
+      if (!field || field.type === "hidden") {
         return;
       }
 
-      Object.entries(draft.values).forEach(([name, value]) => {
-        const field = form.elements[name];
-
-        if (!field || field.type === "hidden") {
-          return;
-        }
-
-        field.value = value;
-      });
+      field.value = value;
     });
   });
 }
@@ -7308,8 +7310,16 @@ function setInlineFormStatus(form, message, type = "") {
   status.className = `staff-form-status${type ? ` is-${type}` : ""}`;
 }
 
-async function submitStaffJsonForm(form, url, successMessage, buildPayload = null) {
+async function submitStaffJsonForm(form, url, successMessage, buildPayload = null, afterRefresh) {
+  const session = shopActionSession("staff");
+  const page = currentStaffPage;
+  const isCurrentForm = () => form.isConnected
+    && currentStaffPage === page
+    && shopActionSession("staff") === session;
   const submitButton = form.querySelector("button[type='submit']");
+  if (!session || submitButton?.disabled) {
+    return null;
+  }
   const payload = buildPayload ? buildPayload(form) : Object.fromEntries(new FormData(form).entries());
 
   if (submitButton) {
@@ -7328,17 +7338,29 @@ async function submitStaffJsonForm(form, url, successMessage, buildPayload = nul
     });
     const result = await response.json().catch(() => ({}));
 
+    if (!isCurrentForm()) {
+      return null;
+    }
     if (!response.ok) {
       throw new Error(result.message || result.error || "Не удалось сохранить");
     }
 
-    setInlineFormStatus(form, successMessage, "success");
-    setStaffWorkspaceStatus(successMessage, "success");
-    await loadStaffWorkspace({ silent: true });
+    await loadStaffWorkspace({
+      silent: true,
+      renderIf: isCurrentForm,
+      afterRender: () => {
+        setStaffWorkspaceStatus(successMessage, "success");
+        afterRefresh?.();
+      },
+    });
+    if (isCurrentForm()) {
+      setInlineFormStatus(form, successMessage, "success");
+    }
     return result;
   } catch (error) {
-    setInlineFormStatus(form, error.message || "Ошибка сохранения.", "error");
-    setStaffWorkspaceStatus(error.message || "Ошибка сохранения.", "error");
+    if (isCurrentForm()) {
+      setInlineFormStatus(form, error.message || "Ошибка сохранения.", "error");
+    }
     return null;
   } finally {
     if (submitButton) {
@@ -12317,9 +12339,13 @@ document.addEventListener("submit", (event) => {
     event.preventDefault();
     const studentId = adminEnrollmentForm.dataset.studentId;
     const studentDrafts = collectAdminStudentFormDrafts();
-    submitStaffJsonForm(adminEnrollmentForm, `/api/admin/students/${encodeURIComponent(studentId)}/enrollment`, "Курс ученика обновлён.").then(() => {
-      restoreAdminStudentFormDrafts(studentDrafts);
-    });
+    submitStaffJsonForm(
+      adminEnrollmentForm,
+      `/api/admin/students/${encodeURIComponent(studentId)}/enrollment`,
+      "Курс ученика обновлён.",
+      null,
+      () => restoreAdminStudentFormDrafts(studentDrafts),
+    );
     return;
   }
 
