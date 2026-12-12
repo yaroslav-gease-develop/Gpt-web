@@ -18576,6 +18576,26 @@ body[data-site-theme="theme-pixel-coffee"] {
   justify-items: end;
 }
 
+.admin-directory-search-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  width: 100%;
+  gap: 8px;
+}
+
+.admin-directory-clear {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--academy-line, var(--line-soft));
+  border-radius: 8px;
+  background: var(--academy-paper-solid, var(--surface));
+  color: var(--academy-ink, var(--ink));
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
 .admin-directory-search {
   display: grid;
   width: 100%;
