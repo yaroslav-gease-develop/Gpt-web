@@ -33,6 +33,7 @@ function fixture() {
     hasAuthenticatedStaff: () => Boolean(session),
     shopActionSession: () => session,
     ensureStaffShell() {},
+    reconcileStaffSession() {},
     showSessionNotice() {},
     updateStaffWorkspaceHeader() {},
     renderGlobalNotifications() {},
