@@ -535,6 +535,7 @@ const librarySpeechPhrases = [
   "Маленький шаг по теории — большой шаг к баллам.",
 ];
 let currentAccount = readStoredAccount();
+const STAFF_SESSION_STORAGE_KEY = "tutor-current-staff";
 let currentStaff = readStoredStaff();
 let accountRefresh = 0;
 let staffRefresh = 0;
@@ -770,11 +771,54 @@ function clearStoredAccount() {
 }
 
 function readStoredStaff() {
+  let raw;
   try {
-    const raw = localStorage.getItem("tutor-current-staff");
+    raw = localStorage.getItem(STAFF_SESSION_STORAGE_KEY);
+  } catch {
+    // An unavailable storage area is different from an explicit sign-out.
+    return undefined;
+  }
+  try {
     return raw ? JSON.parse(raw) : null;
-  } catch (error) {
+  } catch {
     return null;
+  }
+}
+
+function reconcileStaffSession() {
+  if (!hasAuthenticatedStaff() && currentAuthMode !== "staff") {
+    return;
+  }
+  const stored = readStoredStaff();
+  if (stored === undefined) {
+    return;
+  }
+  const next = hasAuthenticatedStaff(stored) ? stored : null;
+  if (next && Number(next.staff.staffId) === Number(currentStaff?.staff?.staffId)
+      && next.staff.authToken === currentStaff.staff.authToken
+      && next.staff.role === currentStaff.staff.role) {
+    return;
+  }
+  if (!next && !hasAuthenticatedStaff()) {
+    return;
+  }
+
+  const page = currentStaffPage;
+  clearAdminDirectoryState();
+  currentStaff = next;
+  staffRefresh += 1;
+  syncMessageSession();
+  showSessionNotice("staff");
+  showSessionNotice("workspace");
+  updateStaffSessionUi(next);
+
+  if (next) {
+    resetStaffWorkspace();
+    setStaffAuthStatus("");
+    enterStaffMode(next, page, { replace: true });
+  } else {
+    exitStaffMode();
+    setStaffAuthStatus("Вы вышли из командного входа.", "success");
   }
 }
 
@@ -788,7 +832,7 @@ function saveStoredStaff(staff) {
   syncMessageSession();
 
   try {
-    localStorage.setItem("tutor-current-staff", JSON.stringify(staff));
+    localStorage.setItem(STAFF_SESSION_STORAGE_KEY, JSON.stringify(staff));
   } catch (error) {
     console.info("Не удалось сохранить вход команды локально.", error);
   }
@@ -802,7 +846,7 @@ function clearStoredStaff() {
   showSessionNotice("workspace");
 
   try {
-    localStorage.removeItem("tutor-current-staff");
+    localStorage.removeItem(STAFF_SESSION_STORAGE_KEY);
   } catch (error) {
     console.info("Не удалось очистить вход команды локально.", error);
   }
@@ -3348,14 +3392,24 @@ function enterStaffMode(staff = currentStaff, pageName = "", options) {
   loadStaffWorkspace({ silent: true });
 }
 
-function exitStaffMode() {
-  document.querySelector(".app")?.classList.remove("is-staff-mode", "is-staff-admin", "is-staff-teacher", "is-staff-curator");
+function resetStaffWorkspace() {
   latestStaffWorkspace = null;
   staffWorkspaceRequest = null;
   staffShopLoadError = "";
   shopActions.staff = null;
   shopPreviewCodes.staff = "";
   currentStaffPage = "messages";
+  currentStaffShopSection = "all";
+  staffFilters = {};
+  staffDrilldownState = {};
+  notificationPanelOpen = false;
+  setStaffWorkspaceStatus("");
+  setStableHtml(document.querySelector("#staff-workspace-content"), "");
+}
+
+function exitStaffMode() {
+  document.querySelector(".app")?.classList.remove("is-staff-mode", "is-staff-admin", "is-staff-teacher", "is-staff-curator");
+  resetStaffWorkspace();
 
   if (hasAuthenticatedAccount()) {
     applyAccountToUi(latestAccount || currentAccount);
@@ -3363,6 +3417,7 @@ function exitStaffMode() {
     applyGuestUi();
   }
 
+  renderGlobalNotifications();
   openAccount({ replace: true });
 }
 
@@ -3421,6 +3476,7 @@ async function loadStaffWorkspace({ silent = false, renderIf = () => true, after
 
   try {
     const payload = await fetchSessionData("/api/staff/workspace");
+    reconcileStaffSession();
     if (!isCurrent()) {
       return null;
     }
@@ -3439,6 +3495,7 @@ async function loadStaffWorkspace({ silent = false, renderIf = () => true, after
     afterRender?.();
     return payload;
   } catch (error) {
+    reconcileStaffSession();
     if (!isCurrent() || !renderIf()) {
       return null;
     }
@@ -7627,6 +7684,7 @@ async function loadStaffMe() {
 
   try {
     const staff = await fetchSessionData("/api/staff/me");
+    reconcileStaffSession();
     if (!isCurrent()) {
       return null;
     }
@@ -7642,6 +7700,7 @@ async function loadStaffMe() {
     }
     return staff;
   } catch (error) {
+    reconcileStaffSession();
     if (!isCurrent()) {
       return null;
     }
@@ -12949,6 +13008,7 @@ if (messagesRefreshButton) {
 }
 
 function restoreRoute() {
+  reconcileStaffSession();
   const hash = location.hash;
   const saved = history.state?.tutorRoute;
   if (activeRoute && hash === activeRoute.hash && saved?.id === activeRoute.id) {
@@ -13007,6 +13067,17 @@ history.scrollRestoration = "manual";
 window.addEventListener("pagehide", () => {
   if (activeRoute) {
     saveRouteScrollPosition(activeRoute.id);
+  }
+});
+window.addEventListener("storage", (event) => {
+  if (event.storageArea === localStorage && (event.key === STAFF_SESSION_STORAGE_KEY || event.key === null)) {
+    reconcileStaffSession();
+  }
+});
+window.addEventListener("pageshow", reconcileStaffSession);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    reconcileStaffSession();
   }
 });
 window.addEventListener("popstate", restoreRoute);

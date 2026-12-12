@@ -16,8 +16,9 @@ test("admin directory retains independent search and scroll through editing and 
 
   for (const width of [360, 1440]) {
     await t.test(`${width}px`, async (viewportTest) => {
-      const page = await browser.newPage({ viewport: { width, height: 760 }, reducedMotion: "reduce" });
-      viewportTest.after(() => page.close());
+      const context = await browser.newContext({ viewport: { width, height: 760 }, reducedMotion: "reduce" });
+      viewportTest.after(() => context.close());
+      const page = await context.newPage();
       page.setDefaultTimeout(5000);
       let session = admin;
       const students = Array.from({ length: 30 }, (_, index) => ({
@@ -34,7 +35,7 @@ test("admin directory retains independent search and scroll through editing and 
       page.on("pageerror", (error) => errors.push(error.message));
 
       await page.addInitScript((staff) => localStorage.setItem("tutor-current-staff", JSON.stringify(staff)), admin);
-      await page.route("**/*", async (route) => {
+      await context.route("**/*", async (route) => {
         const url = new URL(route.request().url());
         if (url.origin !== origin) return route.abort();
 
@@ -122,6 +123,18 @@ test("admin directory retains independent search and scroll through editing and 
       await count(30);
       assert.equal(await search().inputValue(), "");
       await staffLink("teachers").click();
+      await count(2);
+      assert.equal(await search().inputValue(), "");
+      await search().fill("Другой");
+      await count(1);
+      const secondTab = await context.newPage();
+      await secondTab.goto(`${origin}/#home`);
+      session = { staff: { ...admin.staff, staffId: 3, authToken: "third-fixture" } };
+      const workspaceAfterSwitch = page.waitForResponse((response) =>
+        response.url().endsWith("/api/staff/workspace")
+        && response.request().headers()["x-staff-auth-token"] === session.staff.authToken);
+      await secondTab.evaluate((staff) => localStorage.setItem("tutor-current-staff", JSON.stringify(staff)), session);
+      await workspaceAfterSwitch;
       await count(2);
       assert.equal(await search().inputValue(), "");
       assert.deepEqual(errors, []);
