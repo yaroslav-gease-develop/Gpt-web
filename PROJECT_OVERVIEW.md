@@ -584,57 +584,44 @@ AUTO_MIGRATE=true
 Ученик:
 
 ```text
-student / student123
+student
 ```
 
 Преподаватели:
 
 ```text
-teacher / teacher123
-teacher_russian / teacher123
-teacher_it / teacher123
-teacher_physics / teacher123
+teacher
+teacher_russian
+teacher_it
+teacher_physics
 ```
 
 Кураторы:
 
 ```text
-curator / curator123
-curator_maria / curator123
-curator_ivan / curator123
+curator
+curator_maria
+curator_ivan
 ```
 
 Администраторы:
 
 ```text
-admin / admin123
-admin_olga / admin123
-admin_nikita / admin123
-vizor_admin / admin123
+admin
+admin_olga
+admin_nikita
+vizor_admin
 ```
 
-Эти аккаунты создаёт команда `npm run seed:demo` в отдельной тестовой базе.
+Эти аккаунты создаёт команда `npm run seed:demo` в отдельной тестовой базе. Пароли передаются для запуска демонаполнения по [инструкции приложения](Сайт%20с%20помощью%20гпт/README.md#демоданные-и-проверка-запуска).
 
 ## 16. Как добавить администратора вручную в Neon
 
-В Neon Console можно выполнить:
+Установите расширение командой `CREATE EXTENSION IF NOT EXISTS pgcrypto`. Выполните запрос через клиент PostgreSQL с привязанными параметрами. Передайте имя, фамилию, логин и пароль из защищённого источника в этом порядке.
 
 ```sql
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
-
 INSERT INTO admin_accounts (first_name, last_name, login, password_hash)
-VALUES (
-  'Имя',
-  'Фамилия',
-  'new_admin',
-  encode(digest('new_password123', 'sha256'), 'hex')
-);
-```
-
-После этого вход:
-
-```text
-new_admin / new_password123
+VALUES ($1, $2, $3, encode(digest($4::text, 'sha256'), 'hex'));
 ```
 
 ## 17. Что важно помнить при разработке
