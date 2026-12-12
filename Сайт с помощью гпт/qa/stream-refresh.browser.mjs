@@ -16,6 +16,16 @@ const files = new Map([
   ["/styles.css", new URL("../styles.css", import.meta.url)],
 ]);
 
+const student = {
+  student: { studentId: 7, firstName: "Тестовый", lastName: "Ученик" },
+  account: { login: "schedule-fixture", authToken: "fixture-only-session" },
+  courses: [],
+};
+const studentCalls = { items: [{
+  callId: 4, callTitle: "Встреча с куратором", status: "Planned",
+  startsAt: new Date(+start + 8 * minute).toISOString(),
+}] };
+
 function stream(course, title, startsIn, endsIn) {
   return {
     courseSlug: course, streamTitle: title, status: "Planned",
@@ -24,11 +34,16 @@ function stream(course, title, startsIn, endsIn) {
   };
 }
 
-async function fixture(browser, t, interceptMath, width = 1440) {
+async function fixture(browser, t, { interceptMath, width = 1440, initialStudy, waitForStreams } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 900 } });
   page.setDefaultTimeout(4500);
   t.after(() => page.close());
   await page.addInitScript(() => { window.scheduleRealNow = performance.now.bind(performance); });
+  if (initialStudy) {
+    await page.addInitScript((profile) => {
+      localStorage.setItem("tutor-current-account", JSON.stringify(profile));
+    }, student);
+  }
   await page.clock.install({ time: start });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -37,8 +52,14 @@ async function fixture(browser, t, interceptMath, width = 1440) {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
     const course = url.pathname.match(/^\/api\/courses\/(math|physics)\/(streams|lessons)$/);
+    if (url.pathname === "/api/account" && initialStudy) return route.fulfill({ json: student });
+    if (url.pathname === "/api/student/calls") {
+      requests.push(url.pathname);
+      return route.fulfill({ json: studentCalls });
+    }
     if (url.pathname === "/api/streams") {
       requests.push(url.pathname);
+      if (waitForStreams) await waitForStreams;
       return route.fulfill({ json: { items: [
         stream("math", "Скорый эфир", 1.5, 3.5), stream("math", "Следующий эфир", 8, 10),
       ] } });
@@ -56,8 +77,10 @@ async function fixture(browser, t, interceptMath, width = 1440) {
     const file = files.get(url.pathname);
     return file ? route.fulfill({ path: fileURLToPath(file) }) : route.abort();
   });
-  await page.goto(`${origin}/#home`);
-  await page.locator("#home-stream-list").getByText("Скорый эфир").waitFor();
+  await page.goto(`${origin}/${initialStudy ? "#study" : "#home"}`);
+  if (!initialStudy) {
+    await page.locator("#home-stream-list").getByText("Скорый эфир").waitFor();
+  }
   await page.evaluate(() => {
     window.scheduleRenders = [];
     window.scheduleRenderMs = 0;
@@ -73,6 +96,7 @@ async function fixture(browser, t, interceptMath, width = 1440) {
   async function setHidden(hidden) {
     await page.evaluate((value) => {
       Object.defineProperty(document, "hidden", { configurable: true, value });
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: value ? "hidden" : "visible" });
       document.dispatchEvent(new Event("visibilitychange"));
     }, hidden);
   }
@@ -141,7 +165,7 @@ test("a late response stays with its course and returning restores its own sched
   let releaseMath;
   const mathResponse = new Promise((resolve) => { releaseMath = resolve; });
   let holdMath = true;
-  const { page, requests, errors, renders } = await fixture(browser, t, () => holdMath ? mathResponse : null, 390);
+  const { page, requests, errors, renders } = await fixture(browser, t, { interceptMath: () => holdMath ? mathResponse : null, width: 390 });
   t.after(() => releaseMath());
   const schedule = page.locator("#course-stream-list");
   await page.locator('[data-page="home"] [data-study-tab="all"][data-choose-trial]').first().click();
@@ -173,5 +197,33 @@ test("a late response stays with its course and returning restores its own sched
   await page.locator('[data-course-view="streams"]').click();
   await schedule.getByText("Эфир математики").waitFor();
   assert.equal(requests.filter((request) => request.endsWith("/math/streams")).length, 3);
+  assert.deepEqual(errors, []);
+});
+
+test("Study shows the curator call after a short tab switch during its initial load", async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH });
+  t.after(() => browser.close());
+
+  let releaseStreams;
+  const waitForStreams = new Promise((resolve) => { releaseStreams = resolve; });
+  t.after(() => releaseStreams());
+  const { page, requests, errors, setHidden } = await fixture(browser, t, { initialStudy: true, waitForStreams });
+
+  await page.waitForFunction(() => streamLoadPromises.size > 0);
+  await page.evaluate(() => { window.initialStudyLoad = Promise.all([...streamLoadPromises.values()]); });
+  await setHidden(true);
+  await page.clock.fastForward(10_000);
+  releaseStreams();
+  await page.evaluate(() => window.initialStudyLoad);
+  await setHidden(false);
+
+  const study = page.locator("#study-stream-list");
+  await study.getByText("Скорый эфир").waitFor();
+  try {
+    await study.getByText("Встреча с куратором").waitFor({ timeout: 1500 });
+  } finally {
+    t.diagnostic(JSON.stringify({ requests, errors }));
+  }
+  assert.equal(requests.filter((request) => request === "/api/student/calls").length, 1);
   assert.deepEqual(errors, []);
 });
