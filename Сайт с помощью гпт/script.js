@@ -5301,54 +5301,120 @@ function renderCuratorCallForm(call = {}) {
   `;
 }
 
-function renderCuratorCalls() {
-  const calls = getStaffItems("calls");
+function renderCuratorCallCard(call) {
+  const statusLabels = { Done: "Завершён", Cancelled: "Отменён" };
+  const names = (call.students || []).map((student) => student.studentName).filter(Boolean);
 
   return `
-    <section class="staff-panel staff-create-panel">
-      <details class="staff-details team-create-details">
+    <article class="staff-card curator-call-card">
+      <div class="staff-card__meta">
+        <span class="resource-chip is-blue">${escapeHtml(statusLabels[call.status] || "Запланирован")}</span>
+        <span class="resource-chip">${escapeHtml(formatStreamDate(call.startsAt))}</span>
+      </div>
+      <h3>${escapeHtml(call.callTitle || "Созвон")}</h3>
+      <p>${escapeHtml(names.join(" · ") || "Ученики не указаны")}</p>
+      <div class="staff-card__actions">
+        ${createStaffLink(call.callLink, call.callLink ? "Открыть созвон" : "Ссылка не указана", "#icon-clock")}
+      </div>
+      <details class="staff-details">
+        <summary>Редактировать созвон</summary>
+        ${renderCuratorCallForm(call)}
+      </details>
+    </article>
+  `;
+}
+
+function renderCuratorCallCards(calls, emptyText) {
+  return `<div class="staff-card-grid">
+    ${calls.length ? calls.map(({ call }) => renderCuratorCallCard(call)).join("") : renderStaffEmpty(emptyText)}
+  </div>`;
+}
+
+function renderCuratorCalls() {
+  const calls = getStaffItems("calls");
+  const now = new Date();
+  const dayFormat = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", year: "numeric" });
+  const today = dayFormat.format(now);
+  const meetings = calls.map((call) => ({
+    call,
+    time: call.startsAt ? Date.parse(call.startsAt) : NaN,
+    finished: call.status === "Done" || call.status === "Cancelled",
+  }));
+  const dated = meetings.filter(({ time }) => Number.isFinite(time)).sort((left, right) => left.time - right.time);
+  const history = meetings.filter(({ finished }) => finished);
+  const planned = dated.filter(({ finished }) => !finished);
+  const overdue = planned.filter(({ time }) => time < now).reverse();
+  const [next, ...upcoming] = planned.filter(({ time }) => time >= now);
+  const unscheduled = meetings.filter(({ finished, time }) => !finished && !Number.isFinite(time));
+  const days = new Map();
+
+  upcoming.forEach((meeting) => {
+    const day = dayFormat.format(meeting.time);
+    if (!days.has(day)) {
+      days.set(day, []);
+    }
+    days.get(day).push(meeting);
+  });
+
+  const todayCalls = days.get(today) || [];
+  days.delete(today);
+  history.sort((left, right) => {
+    const leftTime = Number.isFinite(left.time) ? left.time : -Infinity;
+    const rightTime = Number.isFinite(right.time) ? right.time : -Infinity;
+    return rightTime === leftTime ? 0 : rightTime - leftTime;
+  });
+
+  return `
+    <section class="staff-group curator-call-agenda">
+      <header class="staff-group-heading">
+        <div>
+          <span>Календарь куратора</span>
+          <h2>Созвоны с учениками</h2>
+          <p>Часовой пояс: ${escapeHtml(dayFormat.resolvedOptions().timeZone)}</p>
+        </div>
+        <span class="resource-chip is-blue">${formatNumber(calls.length)} шт.</span>
+      </header>
+      ${next ? `
+        <section class="curator-call-section curator-call-next" aria-labelledby="curator-call-next">
+          <h3 id="curator-call-next">Ближайший созвон</h3>
+          ${renderCuratorCallCard(next.call)}
+        </section>` : ""}
+      <details class="staff-panel staff-details team-create-details">
         <summary>
           <span>Новый созвон</span>
           <small>Выберите учеников, время и ссылку</small>
         </summary>
         ${renderCuratorCallForm()}
       </details>
-    </section>
-    <section class="staff-group">
-      <header class="staff-group-heading">
-        <div>
-          <span>Календарь куратора</span>
-          <h2>Созвоны с учениками</h2>
-        </div>
-        <span class="resource-chip is-blue">${formatNumber(calls.length)} шт.</span>
-      </header>
-      <div class="staff-card-grid">
-        ${
-          calls.length
-            ? calls
-                .map(
-                  (call) => `
-                    <article class="staff-card">
-                      <div class="staff-card__meta">
-                        <span class="resource-chip is-blue">${escapeHtml(call.status === "Done" ? "Завершён" : call.status === "Cancelled" ? "Отменён" : "Запланирован")}</span>
-                        ${call.startsAt ? `<span class="resource-chip">${escapeHtml(formatStreamDate(call.startsAt))}</span>` : ""}
-                      </div>
-                      <h3>${escapeHtml(call.callTitle || "Созвон")}</h3>
-                      <p>${escapeHtml((call.students || []).map((student) => student.studentName).filter(Boolean).join(" · ") || "Ученики не указаны")}</p>
-                      <div class="staff-card__actions">
-                        ${createStaffLink(call.callLink, "Открыть созвон", "#icon-clock")}
-                      </div>
-                      <details class="staff-details">
-                        <summary>Редактировать созвон</summary>
-                        ${renderCuratorCallForm(call)}
-                      </details>
-                    </article>
-                  `,
-                )
-                .join("")
-            : renderStaffEmpty("Созвонов пока нет. Создайте первый созвон с учениками выше.")
-        }
-      </div>
+      ${calls.length ? `
+        <section class="curator-call-section" aria-labelledby="curator-call-today">
+          <h3 id="curator-call-today">Сегодня</h3>
+          ${renderCuratorCallCards(todayCalls, "Других созвонов на сегодня нет.")}
+        </section>
+        <section class="curator-call-section" aria-labelledby="curator-call-future">
+          <h3 id="curator-call-future">Дальше</h3>
+          ${days.size ? [...days].map(([day, items]) => `
+            <div class="curator-call-section">
+              <h4>${escapeHtml(day)}</h4>
+              ${renderCuratorCallCards(items)}
+            </div>`).join("") : renderStaffEmpty("Других предстоящих созвонов нет.")}
+        </section>
+        ${overdue.length ? `
+          <section class="curator-call-section" aria-labelledby="curator-call-overdue">
+            <h3 id="curator-call-overdue">Просроченные</h3>
+            ${renderCuratorCallCards(overdue)}
+          </section>` : ""}
+        ${unscheduled.length ? `
+          <section class="curator-call-section" aria-labelledby="curator-call-unscheduled">
+            <h3 id="curator-call-unscheduled">Без времени</h3>
+            ${renderCuratorCallCards(unscheduled)}
+          </section>` : ""}
+        ${history.length ? `
+          <details class="staff-details curator-call-history">
+            <summary><span>История созвонов</span> <small>${formatNumber(history.length)}</small></summary>
+            ${renderCuratorCallCards(history)}
+          </details>` : ""}
+      ` : renderStaffEmpty("Созвонов пока нет. Создайте первый созвон с учениками выше.")}
     </section>
   `;
 }

@@ -24472,3 +24472,33 @@ body:has(.admin-add-details[open]) .admin-directory::after {
   padding: 0 12px;
   white-space: pre-wrap;
 }
+
+.curator-call-agenda,
+.curator-call-section {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+
+.curator-call-section > :is(h3, h4),
+.curator-call-agenda .staff-group-heading p {
+  margin: 0;
+}
+
+.curator-call-agenda .curator-call-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.curator-call-agenda .curator-call-next .curator-call-card {
+  border-inline-start: 4px solid var(--team-accent, var(--blue));
+}
+
+.curator-call-agenda .curator-call-history > .staff-card-grid {
+  padding: 8px;
+}
+
+.curator-call-agenda .staff-call-form :is(input, select) {
+  min-width: 0;
+  max-width: 100%;
+}
