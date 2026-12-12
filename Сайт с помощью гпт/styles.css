@@ -24451,3 +24451,24 @@ body:has(.admin-add-details[open]) .admin-directory::after {
   outline: 3px solid var(--academy-accent);
   outline-offset: 3px;
 }
+
+.admin-support-queue [data-admin-support-panel][hidden] {
+  display: none;
+}
+
+.admin-support-queue .course-section-tabs button {
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 4px;
+  white-space: normal;
+}
+
+.admin-support-card h3,
+.admin-support-card p {
+  overflow-wrap: anywhere;
+}
+
+.admin-support-card .admin-support-message {
+  padding: 0 12px;
+  white-space: pre-wrap;
+}

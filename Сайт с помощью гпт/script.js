@@ -6021,14 +6021,16 @@ function renderAdminStatusOptions(selectedStatus = "New") {
   return statuses.map(([value, label]) => `<option value="${value}" ${value === selectedStatus ? "selected" : ""}>${label}</option>`).join("");
 }
 
-function renderAdminSupportStatusOptions(selectedStatus = "New") {
-  const statuses = [
-    ["New", "Не обработано"],
-    ["In_Progress", "В работе"],
-    ["Resolved", "Обработано"],
-  ];
+const adminSupportGroups = [
+  { status: "New", title: "Новые", label: "Не обработано", color: "is-yellow", empty: "Новых обращений пока нет." },
+  { status: "In_Progress", title: "В работе", label: "В работе", color: "is-blue", empty: "Сейчас нет обращений в работе." },
+  { status: "Resolved", title: "Архив", label: "Обработано", color: "is-green", empty: "Архив обращений пока пуст." },
+];
 
-  return statuses.map(([value, label]) => `<option value="${value}" ${value === selectedStatus ? "selected" : ""}>${label}</option>`).join("");
+function renderAdminSupportStatusOptions(selectedStatus = "New") {
+  return adminSupportGroups.map(({ status, label }) =>
+    `<option value="${status}" ${status === selectedStatus ? "selected" : ""}>${label}</option>`,
+  ).join("");
 }
 
 function renderAdminEnrollmentStatusOptions(selectedStatus = "Active") {
@@ -6249,21 +6251,31 @@ function renderAdminSupportForm(request = {}) {
   `;
 }
 
-function renderAdminSupportCard(request, archived = false) {
-  const statusLabel = request.status === "Resolved" ? "Обработано" : request.status === "In_Progress" ? "В работе" : "Не обработано";
-  const statusClass = request.status === "Resolved" ? "is-green" : request.status === "In_Progress" ? "is-blue" : "is-yellow";
+function formatAdminSupportAge(createdAt) {
+  const timestamp = Date.parse(createdAt);
+  if (!Number.isFinite(timestamp)) return "Дата неизвестна";
+
+  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60000));
+  if (minutes < 1) return "Только что";
+  if (minutes < 60) return `${formatNumber(minutes)} мин назад`;
+  if (minutes < 1440) return `${formatNumber(Math.floor(minutes / 60))} ч назад`;
+  return `${formatNumber(Math.floor(minutes / 1440))} дн назад`;
+}
+
+function renderAdminSupportCard(request, group) {
+  const age = formatAdminSupportAge(request.createdAt);
 
   return `
-    <article class="staff-card ${archived ? "staff-card--archived" : ""}">
+    <article class="staff-card admin-support-card ${group.status === "Resolved" ? "staff-card--archived" : ""}">
       <div class="staff-card__meta">
-        <span class="resource-chip ${statusClass}">${statusLabel}</span>
-        ${request.createdAt ? `<span class="resource-chip">${escapeHtml(formatStreamDate(request.createdAt))}</span>` : ""}
+        <span class="resource-chip ${group.color}">${group.label}</span>
+        <span class="resource-chip" title="${escapeHtml(Number.isFinite(Date.parse(request.createdAt)) ? formatStreamDate(request.createdAt) : age)}">${escapeHtml(age)}</span>
       </div>
       <h3>${escapeHtml(request.topic || "Обращение")}</h3>
-      <p>${escapeHtml(request.messageText || "")}</p>
       <p>${escapeHtml([request.studentName || "Гость", request.phone, request.email].filter(Boolean).join(" · "))}</p>
       <details class="staff-details team-edit-details">
-        <summary><span>Редактировать обращение</span><small>статус и заметка администратора</small></summary>
+        <summary><span>Открыть обращение</span></summary>
+        <p class="admin-support-message">${escapeHtml(request.messageText || "")}</p>
         ${renderAdminSupportForm(request)}
       </details>
     </article>
@@ -6272,34 +6284,40 @@ function renderAdminSupportCard(request, archived = false) {
 
 function renderAdminSupportRequests() {
   const requests = getStaffItems("supportRequests");
-  const active = requests.filter((item) => item.status === "New" || item.status === "In_Progress");
-  const archived = requests.filter((item) => item.status === "Resolved");
+  const selected = getFilterValue("support", "status") || "New";
+  const groups = adminSupportGroups.map((group) => {
+    const direction = group.status === "Resolved" ? -1 : 1;
+    const rows = requests
+      .filter(({ status }) => status === group.status)
+      .sort((left, right) => {
+        const leftTime = Date.parse(left.createdAt);
+        const rightTime = Date.parse(right.createdAt);
+        if (!Number.isFinite(leftTime) || !Number.isFinite(rightTime)) {
+          return Number.isFinite(rightTime) - Number.isFinite(leftTime);
+        }
+        return direction * (leftTime - rightTime || left.supportRequestId - right.supportRequestId);
+      });
+    return { ...group, rows };
+  });
 
   return `
     ${renderAdminMetrics()}
-    <section class="staff-group">
-      <header class="staff-group-heading">
-        <div>
-          <span>Поддержка</span>
-          <h2>Не обработанные обращения</h2>
-        </div>
-        <span class="resource-chip is-yellow">${formatNumber(active.length)} шт.</span>
-      </header>
-      <div class="staff-card-grid">
-        ${active.length ? active.map((request) => renderAdminSupportCard(request)).join("") : renderStaffEmpty("Новых обращений пока нет.")}
+    <section class="staff-group admin-support-queue" aria-labelledby="admin-support-heading">
+      <h2 id="admin-support-heading">Очередь обращений</h2>
+      <div class="course-section-tabs" role="group" aria-label="Статус обращения">
+        ${groups.map(({ status, title, rows }) => `
+          <button type="button" id="admin-support-${status}" class="${status === selected ? "is-active" : ""}"
+            data-admin-support-group="${status}" aria-pressed="${status === selected}" aria-controls="admin-support-panel-${status}">
+            <span>${title}</span><span>${formatNumber(rows.length)}</span>
+          </button>
+        `).join("")}
       </div>
-    </section>
-    <section class="staff-group">
-      <header class="staff-group-heading">
-        <div>
-          <span>Архив</span>
-          <h2>Обработанные обращения</h2>
+      ${groups.map((group) => `
+        <div class="staff-card-grid" id="admin-support-panel-${group.status}"
+          data-admin-support-panel="${group.status}" role="region" aria-labelledby="admin-support-${group.status}" ${group.status === selected ? "" : "hidden"}>
+          ${group.rows.length ? group.rows.map((request) => renderAdminSupportCard(request, group)).join("") : renderStaffEmpty(group.empty)}
         </div>
-        <span class="resource-chip is-green">${formatNumber(archived.length)} шт.</span>
-      </header>
-      <div class="staff-card-grid">
-        ${archived.length ? archived.map((request) => renderAdminSupportCard(request, true)).join("") : renderStaffEmpty("Архив обращений пока пуст.")}
-      </div>
+      `).join("")}
     </section>
   `;
 }
@@ -12035,6 +12053,22 @@ document.addEventListener("click", (event) => {
   const messageStartCloseButton = event.target.closest("[data-close-message-start]");
   const emojiToggleButton = event.target.closest("[data-message-emoji-toggle]");
   const emojiButton = event.target.closest("[data-message-emoji]");
+  const supportGroupButton = event.target.closest("[data-admin-support-group]");
+
+  if (supportGroupButton) {
+    const queue = supportGroupButton.closest(".admin-support-queue");
+    const status = supportGroupButton.dataset.adminSupportGroup;
+    setFilterValue("support", "status", status);
+    queue.querySelectorAll("[data-admin-support-group]").forEach((button) => {
+      const selected = button === supportGroupButton;
+      button.classList.toggle("is-active", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    });
+    queue.querySelectorAll("[data-admin-support-panel]").forEach((panel) => {
+      panel.hidden = panel.dataset.adminSupportPanel !== status;
+    });
+    return;
+  }
 
   if (adminCloseButton) {
     event.preventDefault();
