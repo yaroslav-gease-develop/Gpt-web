@@ -569,6 +569,9 @@ const renderCache = new WeakMap();
 let librarySpeechStarted = false;
 let currentStaffPage = "messages";
 let staffFilters = {};
+let staffRosterQuery = "";
+const staffRosterDrafts = new Map();
+const staffRosterExpanded = new Set();
 const adminDirectoryState = new Map();
 let staffDrilldownState = {};
 let latestNotificationItems = [];
@@ -3406,6 +3409,9 @@ function resetStaffWorkspace() {
   currentStaffPage = "messages";
   currentStaffShopSection = "all";
   staffFilters = {};
+  staffRosterQuery = "";
+  staffRosterDrafts.clear();
+  staffRosterExpanded.clear();
   staffDrilldownState = {};
   notificationPanelOpen = false;
   setStaffWorkspaceStatus("");
@@ -3510,8 +3516,8 @@ async function loadStaffWorkspace({ silent = false, renderIf = () => true, after
       staffShopLoadError = sessionLoadMessage(error);
       setStaffWorkspaceStatus(staffShopLoadError, "error");
       showSessionNotice("workspace", `Кабинет команды. ${staffShopLoadError} Отображаемые данные могут быть устаревшими.`);
-      if (currentStaffPage === "points") {
-        renderStaffPage("points");
+      if (currentStaffPage === "points" || (!latestStaffWorkspace && currentStaffPage === "students")) {
+        renderStaffPage(currentStaffPage);
       }
     }
     return null;
@@ -4195,60 +4201,137 @@ function renderStaffAccount() {
   `;
 }
 
-function renderStudentCommentForm(student) {
-  return `
-    <details class="staff-details team-edit-details team-comment-details">
-      <summary><span>Комментарий к ученику</span><small>виден команде</small></summary>
-      <form class="staff-inline-form" data-staff-student-comment-form data-student-id="${escapeHtml(student.studentId)}">
-        <textarea name="commentText" rows="2" placeholder="Комментарий к ученику для команды" required></textarea>
-        <button type="submit"><svg><use href="#icon-message" /></svg>Сохранить</button>
-        <p class="staff-form-status" aria-live="polite"></p>
-      </form>
+function normalizeStaffRosterName(name = "") {
+  return String(name ?? "").toLocaleLowerCase("ru").replaceAll("ё", "е").trim().replace(/\s+/g, " ");
+}
+
+function renderStaffRosterRow(student, key, needsVerification) {
+  const name = student.studentName || "Имя не указано";
+  const grade = student.grade ? `${student.grade} класс` : "Класс не указан";
+  const identity = `<span class="staff-roster-identity">
+    <strong>${escapeHtml(name)}</strong><small>${escapeHtml(grade)}</small>
+  </span>`;
+  const rowAttrs = `data-staff-roster-row data-student-id="${escapeHtml(student.studentId ?? "")}"
+    data-student-name="${escapeHtml(normalizeStaffRosterName(student.studentName))}"`;
+  if (needsVerification) {
+    return `<li ${rowAttrs} class="staff-roster-row">
+      ${identity}
+      <p class="staff-roster-warning"><strong>Уточните, о каком ученике идёт речь.</strong>
+        Сверьте данные группы с администратором.</p>
+    </li>`;
+  }
+
+  const value = student.progressPercent;
+  const hasProgress = value != null && String(value).trim() !== "" && Number.isFinite(Number(value));
+  const progress = Math.max(0, Math.min(100, Number(value)));
+  const label = [name, grade, student.courseTitle].filter(Boolean).join(" · ");
+  const draft = staffRosterDrafts.get(key) || "";
+  return `<li ${rowAttrs}>
+    <details data-staff-roster-details="${escapeHtml(key)}" ${staffRosterExpanded.has(key) ? "open" : ""}>
+      <summary class="staff-roster-row" data-roster-label="${escapeHtml(label)}"
+        aria-label="${staffRosterExpanded.has(key) ? "Свернуть" : "Подробнее"} · ${escapeHtml(label)}">
+        ${identity}
+        <span class="staff-roster-progress">Прогресс
+          ${hasProgress ? `<progress value="${progress}" max="100" aria-hidden="true"></progress>` : ""}
+          <strong>${hasProgress ? formatPercent(progress) : "Нет данных"}</strong>
+        </span>
+        <span class="staff-roster-action" aria-hidden="true">
+          <span>Подробнее</span><span>Свернуть</span>
+        </span>
+      </summary>
+      <div class="staff-roster-details">
+        <p>${escapeHtml(student.email || student.phone || "Контакты не указаны")} · Баллы: <strong>${formatNumber(student.pointsTotal)}</strong></p>
+        <p><strong>Последний комментарий</strong><br><span>${escapeHtml(student.lastComment || "Комментариев пока нет.")}</span></p>
+        <form class="staff-inline-form" data-staff-student-comment-form data-student-id="${escapeHtml(student.studentId)}"
+          data-roster-key="${escapeHtml(key)}">
+          <label>Комментарий для команды
+            <textarea name="commentText" rows="2" maxlength="1000" required>${escapeHtml(draft)}</textarea>
+          </label>
+          <button type="submit"><svg aria-hidden="true"><use href="#icon-message" /></svg>Сохранить</button>
+          <p class="staff-form-status" aria-live="polite"></p>
+        </form>
+      </div>
     </details>
-  `;
+  </li>`;
 }
 
 function renderStaffStudents() {
   const students = getStaffItems("students");
-
   if (students.length === 0) {
     return renderStaffEmpty("Ученики по вашим курсам пока не найдены.");
   }
 
-  const grouped = groupBy(students, (student) => student.courseTitle);
+  const groups = new Map();
+  const identities = new Map();
+  students.forEach((student, index) => {
+    const groupKey = student.courseId != null ? `id:${student.courseId}`
+      : student.courseSlug ? `slug:${student.courseSlug}` : `unknown:${index}`;
+    const group = groups.get(groupKey) || [];
+    group.push(student);
+    groups.set(groupKey, group);
 
-  return `
-    ${renderStaffMetricCards()}
-    ${Object.entries(grouped)
-      .map(
-        ([courseTitle, courseStudents]) => `
-          <section class="staff-group"${getCourseThemeAttr({ courseTitle })}>
-            <h2>${escapeHtml(courseTitle)}</h2>
-            <div class="staff-card-grid">
-              ${courseStudents
-                .map(
-                  (student) => `
-                    <article class="staff-card">
-                      <div class="staff-card__meta">
-                        <span class="resource-chip is-blue">${escapeHtml(student.courseTitle)}</span>
-                        <span class="resource-chip">${escapeHtml(student.grade ? `${student.grade} класс` : "класс не указан")}</span>
-                        <span class="resource-chip is-green">${formatPercent(student.progressPercent)} курса</span>
-                      </div>
-                      <h3>${escapeHtml(student.studentName)}</h3>
-                      <p>${escapeHtml(student.email || student.phone || "Контакты не указаны")}</p>
-                      <p>Баллы: <strong>${formatNumber(student.pointsTotal)}</strong></p>
-                      ${student.lastComment ? `<blockquote>${escapeHtml(student.lastComment)}</blockquote>` : ""}
-                      ${renderStudentCommentForm(student)}
-                    </article>
-                  `,
-                )
-                .join("")}
-            </div>
-          </section>
-        `,
-      )
-      .join("")}
-  `;
+    // Check the visible identity across same-titled courses as well as within a course.
+    const identity = JSON.stringify([normalizeStaffRosterName(student.studentName), student.courseTitle || ""]);
+    const matches = identities.get(identity) || [];
+    matches.push(student);
+    identities.set(identity, matches);
+  });
+
+  return `<div class="staff-roster" data-staff-roster>
+    <div class="staff-panel staff-roster-search">
+      <label for="staff-roster-search">Поиск по имени</label>
+      <div>
+        <input id="staff-roster-search" type="search" data-staff-roster-search
+          value="${escapeHtml(staffRosterQuery)}" placeholder="Анна Примерова">
+        <button type="button" class="staff-roster-reset" data-staff-roster-reset>Сбросить</button>
+      </div>
+      <p aria-live="polite" data-staff-roster-count></p>
+    </div>
+    <p class="staff-panel" data-staff-roster-empty hidden>Никого не нашли. Проверьте написание имени или сбросьте поиск.</p>
+    ${[...groups.entries()].map(([groupKey, courseStudents]) => `<section class="staff-panel staff-roster-group"
+      data-staff-roster-group aria-label="${escapeHtml(courseStudents[0].courseTitle || "Курс не указан")}">
+      <h2>${escapeHtml(courseStudents[0].courseTitle || "Курс не указан")}</h2>
+      <ul>${courseStudents.map((student) => {
+        const name = normalizeStaffRosterName(student.studentName);
+        const identity = JSON.stringify([name, student.courseTitle || ""]);
+        const matches = identities.get(identity);
+        const others = matches.filter((row) => String(row.studentId) !== String(student.studentId));
+        const grade = normalizeStaffRosterName(student.grade);
+        const needsVerification = !student.studentId || !name
+          || (others.length > 0 && (!grade || others.some((row) => {
+            const otherGrade = normalizeStaffRosterName(row.grade);
+            return !otherGrade || otherGrade === grade;
+          })));
+        const key = JSON.stringify([groupKey, student.studentId]);
+        return renderStaffRosterRow(student, key, needsVerification);
+      }).join("")}</ul>
+    </section>`).join("")}
+  </div>`;
+}
+
+function applyStaffRosterSearch(roster) {
+  if (!roster) return;
+  const tokens = normalizeStaffRosterName(staffRosterQuery).split(" ").filter(Boolean);
+  const students = new Set();
+  let entries = 0;
+  roster.querySelectorAll("[data-staff-roster-group]").forEach((group) => {
+    let count = 0;
+    group.querySelectorAll("[data-staff-roster-row]").forEach((row) => {
+      const shown = tokens.every((token) => row.dataset.studentName.includes(token));
+      row.hidden = !shown;
+      if (shown) {
+        students.add(row.dataset.studentId || row);
+        count += 1;
+      }
+    });
+    entries += count;
+    group.hidden = count === 0;
+  });
+  const count = `Учеников: ${formatNumber(students.size)}`;
+  roster.querySelector("[data-staff-roster-count]").textContent = entries === students.size
+    ? count : `${count} · Записей на курсах: ${formatNumber(entries)}`;
+  roster.querySelector("[data-staff-roster-empty]").hidden = entries > 0;
+  roster.querySelector("[data-staff-roster-reset]").disabled = !staffRosterQuery;
 }
 
 function updateTopNotificationCount(count) {
@@ -7457,6 +7540,13 @@ function renderStaffPage(pageName = currentStaffPage, { keepCurrentDirectoryScro
   }
 
   if (!latestStaffWorkspace) {
+    if (pageName === "students" && getStaffProfile().role !== "Admin" && staffShopLoadError) {
+      content.innerHTML = `<section class="staff-panel">
+        <h2>Список не загрузился</h2>
+        <button type="button" class="submit-button" data-staff-roster-retry>Повторить</button>
+      </section>`;
+      return;
+    }
     content.innerHTML = pageName === "points" && staffShopLoadError
       ? renderStaffShopRetry()
       : renderLoadingCards("Загружаю рабочие данные команды из базы...", 4);
@@ -7507,6 +7597,7 @@ function renderStaffPage(pageName = currentStaffPage, { keepCurrentDirectoryScro
 
   if (pageName === "students") {
     content.innerHTML = renderStaffStudents();
+    applyStaffRosterSearch(content.querySelector("[data-staff-roster]"));
     return;
   }
 
@@ -12292,6 +12383,20 @@ if (notificationButton) {
 }
 
 document.addEventListener("click", (event) => {
+  if (event.target.closest("[data-staff-roster-retry]")) {
+    loadStaffWorkspace({ afterRender: () => document.querySelector("[data-staff-roster-search]")?.focus() });
+    return;
+  }
+  const rosterReset = event.target.closest("[data-staff-roster-reset]");
+  if (rosterReset) {
+    const roster = rosterReset.closest("[data-staff-roster]");
+    const search = roster.querySelector("[data-staff-roster-search]");
+    staffRosterQuery = search.value = "";
+    applyStaffRosterSearch(roster);
+    search.focus();
+    return;
+  }
+
   const clickedAdminSummary = event.target.closest(".admin-person-details > summary, .admin-add-details > summary");
   const adminCloseButton = event.target.closest("[data-admin-drawer-close]");
   const adminRuntimeTabButton = event.target.closest("[data-admin-runtime-tab]");
@@ -12816,10 +12921,24 @@ document.addEventListener("submit", (event) => {
   if (commentForm) {
     event.preventDefault();
     const studentId = commentForm.dataset.studentId;
+    const submittedText = commentForm.elements.commentText.value;
     submitStaffJsonForm(
       commentForm,
       `/api/staff/students/${encodeURIComponent(studentId)}/comment`,
       "Комментарий сохранён.",
+      null,
+      () => {
+        const key = commentForm.dataset.rosterKey;
+        const refreshed = [...document.querySelectorAll("[data-staff-student-comment-form]")]
+          .find((form) => form.dataset.rosterKey === key);
+        if (!staffRosterDrafts.has(key) || staffRosterDrafts.get(key) === submittedText) {
+          staffRosterDrafts.delete(key);
+          if (refreshed) refreshed.elements.commentText.value = "";
+        }
+        if (document.activeElement === document.body) {
+          refreshed?.closest("details").querySelector("summary").focus();
+        }
+      },
     );
   }
 });
@@ -12946,6 +13065,17 @@ if (conversationList) {
 }
 
 document.addEventListener("input", (event) => {
+  if (event.target.matches("[data-staff-roster-search]")) {
+    staffRosterQuery = event.target.value;
+    applyStaffRosterSearch(event.target.closest("[data-staff-roster]"));
+    return;
+  }
+  const rosterForm = event.target.closest("[data-staff-student-comment-form]");
+  if (rosterForm && event.target.name === "commentText") {
+    staffRosterDrafts.set(rosterForm.dataset.rosterKey, event.target.value);
+    return;
+  }
+
   const adminDirectorySearch = event.target.closest("[data-admin-directory-search]");
 
   if (adminDirectorySearch) {
@@ -12970,6 +13100,25 @@ document.addEventListener("input", (event) => {
   });
 
   picker?.querySelector("[data-student-picker-empty]")?.classList.toggle("is-hidden", visibleCount > 0);
+});
+
+document.addEventListener("toggle", (event) => {
+  const details = event.target;
+  if (!details.matches("[data-staff-roster-details]") || !details.isConnected) return;
+  const key = details.dataset.staffRosterDetails;
+  const summary = details.querySelector("summary");
+  summary.setAttribute("aria-label", `${details.open ? "Свернуть" : "Подробнее"} · ${summary.dataset.rosterLabel}`);
+  if (details.open) staffRosterExpanded.add(key);
+  else staffRosterExpanded.delete(key);
+}, true);
+
+document.addEventListener("keydown", (event) => {
+  const details = event.target.closest("[data-staff-roster-details][open]");
+  if (event.key === "Escape" && details && !event.defaultPrevented) {
+    event.preventDefault();
+    details.open = false;
+    details.querySelector("summary").focus();
+  }
 });
 
 document.addEventListener("change", (event) => {
