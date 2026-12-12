@@ -568,6 +568,7 @@ let streamRefreshStarted = false;
 let librarySpeechStarted = false;
 let currentStaffPage = "messages";
 let staffFilters = {};
+const adminDirectoryState = new Map();
 let staffDrilldownState = {};
 let latestNotificationItems = [];
 let notificationPanelOpen = false;
@@ -778,6 +779,11 @@ function readStoredStaff() {
 }
 
 function saveStoredStaff(staff) {
+  const previous = getStaffProfile();
+  const next = getStaffProfile(staff);
+  if (previous.staffId !== next.staffId || previous.role !== next.role || previous.authToken !== next.authToken) {
+    clearAdminDirectoryState();
+  }
   currentStaff = staff;
   syncMessageSession();
 
@@ -789,6 +795,7 @@ function saveStoredStaff(staff) {
 }
 
 function clearStoredStaff() {
+  clearAdminDirectoryState();
   currentStaff = null;
   syncMessageSession();
   showSessionNotice("staff");
@@ -3371,6 +3378,10 @@ function openStaffPage(pageName = "messages", options) {
   }
 
   ensureStaffShell();
+  const stayingOnPage = activeRoute?.hash === `#staff-${pageName}`;
+  if (!stayingOnPage && activeRoute?.hash === `#staff-${currentStaffPage}`) {
+    saveAdminDirectoryScroll(getStaffContent()?.querySelector("[data-admin-directory]"));
+  }
   currentStaffPage = pageName;
   setActiveStaffNav(pageName);
   updateStaffWorkspaceHeader(pageName);
@@ -3381,7 +3392,7 @@ function openStaffPage(pageName = "messages", options) {
   if (pageName === "messages") {
     loadMessages(currentConversationId, { markRead: true });
   } else {
-    renderStaffPage(pageName);
+    renderStaffPage(pageName, { keepCurrentDirectoryScroll: stayingOnPage });
     cleanupStaffWorkspaceHeader();
   }
   if (!isAllowedPage) {
@@ -6890,6 +6901,67 @@ function enhanceAdminProfileDrawer(details) {
   summary.insertAdjacentElement("afterend", tabbar);
 }
 
+function clearAdminDirectoryState() {
+  adminDirectoryState.clear();
+  if (getStaffProfile().role === "Admin") {
+    delete staffFilters.students;
+  }
+}
+
+function saveAdminDirectoryScroll(directory) {
+  const state = adminDirectoryState.get(directory?.dataset.adminDirectory);
+  if (state && !directory.querySelector(".admin-person-details[open]")) {
+    state.scrollTop = window.scrollY;
+  }
+}
+
+function applyAdminDirectorySearch(directory, value) {
+  const state = adminDirectoryState.get(directory.dataset.adminDirectory);
+  state.query = value;
+  const query = value.trim().toLowerCase();
+  let visibleCount = 0;
+
+  directory.querySelectorAll("[data-admin-directory-card]").forEach((card) => {
+    const visible = !query || card.dataset.adminSearchText.includes(query);
+    card.classList.toggle("is-hidden", !visible);
+    card.setAttribute("aria-hidden", String(!visible));
+    visibleCount += visible ? 1 : 0;
+  });
+
+  directory.querySelector("[data-admin-visible-count]").textContent = `${formatNumber(visibleCount)} показано`;
+  directory.querySelector("[data-admin-empty-search]").classList.toggle("is-hidden", !query || visibleCount > 0);
+  directory.querySelector("[data-admin-clear-search]").classList.toggle("is-hidden", !value);
+}
+
+function renderAdminDirectoryPage(content, sectionName, markup, keepCurrentScroll) {
+  const previous = content.querySelector("[data-admin-directory]");
+  if (keepCurrentScroll && previous?.dataset.adminDirectory === sectionName) {
+    saveAdminDirectoryScroll(previous);
+  }
+
+  if (!adminDirectoryState.has(sectionName)) {
+    adminDirectoryState.set(sectionName, { query: "", scrollTop: null });
+  }
+  const { query, scrollTop } = adminDirectoryState.get(sectionName);
+  content.innerHTML = markup;
+  const directory = content.querySelector("[data-admin-directory]");
+  directory.querySelector("[data-admin-directory-search]").value = query;
+  applyAdminDirectorySearch(directory, query);
+  if (scrollTop !== null) {
+    window.scrollTo({ top: scrollTop, behavior: "instant" });
+  }
+}
+
+function closeAdminDrawer(drawer) {
+  drawer.open = false;
+  const directory = drawer.closest("[data-admin-directory]");
+  const state = adminDirectoryState.get(directory?.dataset.adminDirectory);
+  if (state?.scrollTop != null) {
+    drawer.querySelector("summary")?.focus({ preventScroll: true });
+    window.scrollTo({ top: state.scrollTop, behavior: "instant" });
+  }
+}
+
 function renderAdminDirectory(sectionName, { title, subtitle, total, searchPlaceholder, children, emptyText }) {
   return `
     <section class="admin-directory" data-admin-directory="${escapeHtml(sectionName)}">
@@ -6900,10 +6972,13 @@ function renderAdminDirectory(sectionName, { title, subtitle, total, searchPlace
           <p>${escapeHtml(subtitle)}</p>
         </div>
         <div class="admin-directory-tools">
-          <label class="admin-directory-search">
-            <span>Поиск</span>
-            <input type="search" data-admin-directory-search placeholder="${escapeHtml(searchPlaceholder)}" autocomplete="off" />
-          </label>
+          <div class="admin-directory-search-row">
+            <label class="admin-directory-search">
+              <span>Поиск</span>
+              <input type="search" data-admin-directory-search placeholder="${escapeHtml(searchPlaceholder)}" autocomplete="off" />
+            </label>
+            <button class="admin-directory-clear is-hidden" type="button" data-admin-clear-search>Сбросить поиск</button>
+          </div>
           <strong data-admin-visible-count>${formatNumber(total || 0)} показано</strong>
         </div>
       </header>
@@ -7301,7 +7376,7 @@ function renderAdminCuratorCard(curator) {
   `;
 }
 
-function renderStaffPage(pageName = currentStaffPage) {
+function renderStaffPage(pageName = currentStaffPage, { keepCurrentDirectoryScroll = true } = {}) {
   if (pageName === "messages") {
     return;
   }
@@ -7340,22 +7415,22 @@ function renderStaffPage(pageName = currentStaffPage) {
     }
 
     if (pageName === "students") {
-      content.innerHTML = renderAdminStudents();
+      renderAdminDirectoryPage(content, pageName, renderAdminStudents(), keepCurrentDirectoryScroll);
       return;
     }
 
     if (pageName === "parents") {
-      content.innerHTML = renderAdminParents();
+      renderAdminDirectoryPage(content, pageName, renderAdminParents(), keepCurrentDirectoryScroll);
       return;
     }
 
     if (pageName === "teachers") {
-      content.innerHTML = renderAdminTeachers();
+      renderAdminDirectoryPage(content, pageName, renderAdminTeachers(), keepCurrentDirectoryScroll);
       return;
     }
 
     if (pageName === "curators") {
-      content.innerHTML = renderAdminCurators();
+      renderAdminDirectoryPage(content, pageName, renderAdminCurators(), keepCurrentDirectoryScroll);
       return;
     }
   }
@@ -12108,6 +12183,16 @@ document.addEventListener("click", (event) => {
   const emojiToggleButton = event.target.closest("[data-message-emoji-toggle]");
   const emojiButton = event.target.closest("[data-message-emoji]");
   const supportGroupButton = event.target.closest("[data-admin-support-group]");
+  const clearDirectorySearch = event.target.closest("[data-admin-clear-search]");
+
+  if (clearDirectorySearch) {
+    const directory = clearDirectorySearch.closest("[data-admin-directory]");
+    const search = directory.querySelector("[data-admin-directory-search]");
+    search.value = "";
+    search.focus();
+    applyAdminDirectorySearch(directory, "");
+    return;
+  }
 
   if (supportGroupButton) {
     const queue = supportGroupButton.closest(".admin-support-queue");
@@ -12130,7 +12215,7 @@ document.addEventListener("click", (event) => {
     const drawer = adminCloseButton.closest(".admin-person-details, .admin-add-details");
 
     if (drawer) {
-      drawer.open = false;
+      closeAdminDrawer(drawer);
     }
 
     return;
@@ -12175,6 +12260,7 @@ document.addEventListener("click", (event) => {
         details.open = false;
       }
     });
+    saveAdminDirectoryScroll(clickedAdminSummary.closest("[data-admin-directory]"));
   }
 
   if (messageEmojiPanel && !messageEmojiPanel.classList.contains("is-hidden") && !event.target.closest("[data-message-emoji-picker]")) {
@@ -12365,7 +12451,7 @@ document.addEventListener("keydown", (event) => {
   }
 
   event.preventDefault();
-  openAdminDrawer.open = false;
+  closeAdminDrawer(openAdminDrawer);
 });
 
 document.addEventListener("change", (event) => {
@@ -12747,24 +12833,7 @@ document.addEventListener("input", (event) => {
   const adminDirectorySearch = event.target.closest("[data-admin-directory-search]");
 
   if (adminDirectorySearch) {
-    const directory = adminDirectorySearch.closest("[data-admin-directory]");
-    const query = adminDirectorySearch.value.trim().toLowerCase();
-    let visibleCount = 0;
-
-    directory?.querySelectorAll("[data-admin-directory-card]").forEach((card) => {
-      const visible = !query || String(card.dataset.adminSearchText || "").includes(query);
-      card.classList.toggle("is-hidden", !visible);
-      card.setAttribute("aria-hidden", String(!visible));
-      visibleCount += visible ? 1 : 0;
-    });
-
-    const visibleCounter = directory?.querySelector("[data-admin-visible-count]");
-
-    if (visibleCounter) {
-      visibleCounter.textContent = `${formatNumber(visibleCount)} показано`;
-    }
-
-    directory?.querySelector("[data-admin-empty-search]")?.classList.toggle("is-hidden", !query || visibleCount > 0);
+    applyAdminDirectorySearch(adminDirectorySearch.closest("[data-admin-directory]"), adminDirectorySearch.value);
     return;
   }
 
