@@ -572,6 +572,9 @@ let staffFilters = {};
 const adminDirectoryState = new Map();
 let staffDrilldownState = {};
 let latestNotificationItems = [];
+// The panel shows up to eight events. Keep a longer history for overlapping windows.
+const NOTIFICATION_SEEN_LIMIT = 256;
+const volatileSeenNotifications = new Map();
 let notificationPanelOpen = false;
 let currentAccountTab = "profile";
 let currentAccountMode = "profile";
@@ -4287,7 +4290,7 @@ function ensureNotificationPanel() {
 }
 
 function getNotificationActorKey() {
-  if (hasAuthenticatedStaff()) {
+  if (isStaffMode() && hasAuthenticatedStaff()) {
     const staff = getStaffProfile();
     return `staff:${staff.role || "team"}:${staff.staffId || staff.login || "unknown"}`;
   }
@@ -4304,31 +4307,53 @@ function getNotificationSeenStorageKey() {
   return `tutor-notifications-seen:${getNotificationActorKey()}`;
 }
 
-function getNotificationItemId(item, index = 0) {
-  return String(item?.notificationId || `${item?.type || "event"}:${item?.createdAt || ""}:${item?.title || ""}:${index}`);
+function isStableNotificationId(id) {
+  // Server IDs use letters, numbers and hyphens. Old fallback keys can contain titles.
+  return typeof id === "string" && /^[a-z0-9-]+$/i.test(id);
 }
 
-function readSeenNotificationIds() {
+function getNotificationItemId(item) {
+  const id = String(item?.notificationId ?? "");
+  return isStableNotificationId(id) ? id : "";
+}
+
+function readSeenNotificationIds(key) {
+  let stored;
   try {
-    return new Set(JSON.parse(localStorage.getItem(getNotificationSeenStorageKey()) || "[]"));
-  } catch (error) {
-    return new Set();
+    stored = JSON.parse(localStorage.getItem(key) || "[]");
+  } catch {
+    stored = [];
   }
+
+  const persisted = Array.isArray(stored) ? stored.filter(isStableNotificationId) : [];
+  return new Set([...persisted, ...(volatileSeenNotifications.get(key) || [])]);
 }
 
-function markNotificationsSeen(items = latestNotificationItems) {
+function markNotificationsSeen(items) {
   const ids = items.map(getNotificationItemId).filter(Boolean);
+  if (!ids.length) {
+    return;
+  }
 
+  const key = getNotificationSeenStorageKey();
+  const seen = readSeenNotificationIds(key);
+  for (const id of ids) {
+    seen.delete(id);
+    seen.add(id);
+  }
+
+  const recent = [...seen].slice(-NOTIFICATION_SEEN_LIMIT);
   try {
-    localStorage.setItem(getNotificationSeenStorageKey(), JSON.stringify(ids));
-  } catch (error) {
-    console.info("Не удалось сохранить прочитанные уведомления.", error);
+    localStorage.setItem(key, JSON.stringify(recent));
+    volatileSeenNotifications.delete(key);
+  } catch {
+    volatileSeenNotifications.set(key, recent);
   }
 }
 
-function getUnseenNotificationCount(items = latestNotificationItems) {
-  const seen = readSeenNotificationIds();
-  return items.filter((item, index) => !seen.has(getNotificationItemId(item, index))).length;
+function getUnseenNotificationCount(items) {
+  const seen = readSeenNotificationIds(getNotificationSeenStorageKey());
+  return items.map(getNotificationItemId).filter((id) => id && !seen.has(id)).length;
 }
 
 function renderNotificationEventBars(item) {
@@ -4415,8 +4440,8 @@ function renderNotificationPanelItems(items, emptyText) {
 
   list.innerHTML = visibleItems
     .map(
-      (item, index) => `
-        <article class="notification-pill is-${normalizeNotificationTone(item.tone)}" data-notification-id="${escapeHtml(getNotificationItemId(item, index))}">
+      (item) => `
+        <article class="notification-pill is-${normalizeNotificationTone(item.tone)}" data-notification-id="${escapeHtml(getNotificationItemId(item))}">
           <strong>${escapeHtml(item.title || "Уведомление")}</strong>
           <span>${escapeHtml(item.text || "")}</span>
           ${item.createdAt ? `<small>${escapeHtml(formatStreamDate(item.createdAt))}</small>` : ""}
@@ -12282,10 +12307,6 @@ if (notificationButton) {
     event.preventDefault();
     event.stopPropagation();
     notificationPanelOpen = !notificationPanelOpen;
-
-    if (notificationPanelOpen) {
-      markNotificationsSeen(latestNotificationItems);
-    }
 
     renderGlobalNotifications();
   });
