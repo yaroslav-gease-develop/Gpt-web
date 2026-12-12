@@ -20,9 +20,8 @@ const sections = [
       }],
     }),
     async open(content, long) {
-      await content.getByRole("heading", { name: "Тестовый ученик", exact: true }).waitFor();
-      if (!long) await content.getByText("Контакты не указаны", { exact: true }).waitFor();
-      await content.locator("summary").filter({ hasText: "Комментарий к ученику" }).click();
+      await content.locator("summary").filter({ hasText: "Тестовый ученик" }).click();
+      if (!long) await content.getByText("Контакты не указаны", { exact: false }).waitFor();
       return content.getByRole("button", { name: "Сохранить", exact: true });
     },
   },
@@ -65,8 +64,8 @@ const sections = [
   },
 ];
 
-async function openWorkspace(t, browser, section, width, workspace) {
-  const page = await browser.newPage({ viewport: { width, height: 900 }, serviceWorkers: "block" });
+async function openWorkspace(t, browser, section, width, workspace, { post } = {}) {
+  const page = await browser.newPage({ viewport: { width, height: 900 }, deviceScaleFactor: width === 720 ? 2 : 1, serviceWorkers: "block" });
   t.after(() => page.close());
   page.setDefaultTimeout(4000);
   const errors = [];
@@ -75,7 +74,9 @@ async function openWorkspace(t, browser, section, width, workspace) {
   await page.addInitScript((staff) => localStorage.setItem("tutor-current-staff", JSON.stringify(staff)), session);
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
-    if (url.origin !== origin || route.request().method() !== "GET") return route.abort();
+    if (url.origin !== origin) return route.abort();
+    if (route.request().method() === "POST" && post) return post(route, url);
+    if (route.request().method() !== "GET") return route.abort();
     if (Object.hasOwn(files, url.pathname)) {
       return route.fulfill({ path: fileURLToPath(new URL(`../${files[url.pathname]}`, import.meta.url)) });
     }
@@ -131,7 +132,91 @@ test("Граничные данные в кабинетах команды", asy
     const workspace = sections[0].fixture(false);
     workspace.students[0].studentName = "undefined";
     const view = await openWorkspace(scenario, browser, sections[0], 360, workspace);
-    await view.content.getByRole("heading", { name: "undefined", exact: true }).waitFor();
+    await view.content.getByText("undefined", { exact: true }).waitFor();
     await assert.rejects(() => checkWorkspace(view), /Видно техническое значение/);
   });
+});
+
+test("Поиск, неоднозначные тёзки и черновики в списке учеников", async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+
+  const roster = [
+    { studentId: 1, studentName: "Анна Примерова", courseId: 7, courseTitle: "Алгебра", grade: "7", progressPercent: "0" },
+    { studentId: 2, studentName: "Анна Примерова", courseId: 7, courseTitle: "Алгебра", grade: "8", progressPercent: null },
+    { studentId: 1, studentName: "Анна Примерова", courseId: 8, courseTitle: "Алгебра", grade: "7", progressPercent: 24 },
+    { studentId: 3, studentName: "Иван Примеров", courseId: 7, courseTitle: "Алгебра", grade: "7" },
+    { studentId: 4, studentName: "Иван Примеров", courseId: 8, courseTitle: "Алгебра", grade: "7" },
+  ];
+  for (const role of ["Teacher", "Curator"]) {
+    for (const width of [320, 390, 720, 768, 1440]) {
+      await t.test(`${role} · ${width}px`, async (scenario) => {
+        const students = roster.map((student) => ({ ...student }));
+        if (role === "Curator") {
+          students.push(
+            { studentId: 99, studentName: "Только Куратор", courseId: 9, courseTitle: "Физика" },
+            ...Array.from({ length: 95 }, (_, i) => ({
+              studentId: 100 + i, studentName: i ? `Ученик ${i}` : longText, courseId: 9, courseTitle: "Физика",
+            })),
+          );
+        }
+
+        const writes = [];
+        const view = await openWorkspace(scenario, browser, { role, route: "students" }, width, { students }, {
+          async post(route, url) {
+            if (url.pathname !== "/api/staff/students/2/comment") return route.abort();
+            const payload = route.request().postDataJSON();
+            writes.push(payload.commentText);
+            if (writes.length === 1) return route.fulfill({ status: 500, json: { message: "Тестовая ошибка" } });
+            students.find((student) => student.studentId === 2).lastComment = payload.commentText;
+            return route.fulfill({ status: 201, json: { ok: true } });
+          },
+        });
+
+        const { page, content } = view;
+        const search = content.getByLabel("Поиск по имени");
+        const count = content.locator("[data-staff-roster-count]");
+        await search.waitFor();
+        assert.equal(await content.getByText("Только Куратор", { exact: true }).count(), role === "Curator" ? 1 : 0);
+        if (role === "Curator") assert.match(await count.textContent(), /Учеников: 100/);
+
+        await search.fill("  Примерова   АННА  ");
+        assert.match(await count.textContent(), /Учеников: 2 · Записей на курсах: 3/);
+        const groups = content.getByRole("region", { name: "Алгебра" });
+        assert.equal(await groups.count(), 2);
+        assert.equal(await content.getByText("0%", { exact: true }).isVisible(), true);
+        const summary = groups.first().locator("summary").filter({ hasText: "8 класс" });
+        assert.equal(await summary.getByText("Нет данных", { exact: true }).isVisible(), true);
+        assert.match(await summary.getAttribute("aria-label"), /Анна Примерова · 8 класс · Алгебра/);
+        await summary.focus();
+        await checkWorkspace(view, summary);
+        assert.ok(await summary.evaluate((element) => getComputedStyle(element).outlineWidth === "3px"));
+        await page.keyboard.press("Enter");
+        const form = groups.first().locator("form[data-student-id='2']");
+        const comment = form.getByLabel("Комментарий для команды");
+        await comment.fill("Продолжить разбор");
+        await page.keyboard.press("Escape");
+        assert.ok(await summary.evaluate((element) => document.activeElement === element));
+        await page.keyboard.press("Enter");
+        assert.equal(await comment.inputValue(), "Продолжить разбор");
+        await search.fill("Неизвестный ученик");
+        await content.getByText("Никого не нашли.", { exact: false }).waitFor();
+        await content.getByRole("button", { name: "Сбросить" }).click();
+        assert.ok(await search.evaluate((element) => document.activeElement === element));
+
+        const ambiguousRows = content.locator("[data-staff-roster-row]").filter({ hasText: "Иван Примеров" });
+        assert.equal(await ambiguousRows.getByText("Уточните, о каком ученике идёт речь.").count(), 2);
+        assert.equal(await ambiguousRows.locator("summary, form").count(), 0);
+        assert.equal(await comment.inputValue(), "Продолжить разбор");
+        await form.getByRole("button", { name: "Сохранить" }).click();
+        await form.getByText("Тестовая ошибка").waitFor();
+        assert.equal(await comment.inputValue(), "Продолжить разбор");
+        await form.getByRole("button", { name: "Сохранить" }).click();
+        await form.locator("..").locator("p > span").getByText("Продолжить разбор", { exact: true }).waitFor();
+        assert.equal(await comment.inputValue(), "");
+        assert.deepEqual(writes, ["Продолжить разбор", "Продолжить разбор"]);
+        await checkWorkspace(view);
+      });
+    }
+  }
 });

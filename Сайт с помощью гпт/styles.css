@@ -5968,6 +5968,143 @@ button:disabled {
   background: var(--surface-soft);
 }
 
+.staff-roster {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.staff-roster [hidden] {
+  display: none;
+}
+
+.staff-roster-search > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.staff-roster-search label {
+  font-weight: 750;
+}
+
+.staff-roster-search input,
+.staff-roster-reset {
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #728782;
+  border-radius: 7px;
+  background: #fff;
+  color: #23332f;
+  font: inherit;
+}
+
+.staff-roster-reset:disabled {
+  opacity: .65;
+}
+
+.staff-roster-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.staff-roster-group li {
+  border-top: 1px solid var(--line-soft);
+}
+
+.staff-roster-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 48px;
+  padding: 8px 0;
+  list-style: none;
+}
+
+summary.staff-roster-row {
+  cursor: pointer;
+}
+
+summary.staff-roster-row::-webkit-details-marker {
+  display: none;
+}
+
+.staff-roster-identity {
+  display: grid;
+  gap: 2px;
+}
+
+.staff-roster-progress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+}
+
+.staff-roster-progress progress {
+  width: 52px;
+  height: 7px;
+  accent-color: #145c59;
+}
+
+.staff-roster-action {
+  color: #145c59;
+  font-weight: 750;
+}
+
+.staff-roster-row .staff-roster-action span + span,
+.staff-roster details[open] .staff-roster-action span:first-child {
+  display: none;
+}
+
+.staff-roster details[open] .staff-roster-action span + span {
+  display: inline;
+}
+
+.staff-roster-details,
+.staff-roster-warning {
+  padding: 12px;
+  border-radius: 7px;
+  color: #23332f;
+  background: #f0f6f2;
+}
+
+.staff-roster-warning {
+  grid-column: 2 / -1;
+  background: #fff4db;
+  color: #69400e;
+}
+
+.staff-roster-details .staff-inline-form {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.staff-roster-details .staff-inline-form button {
+  justify-self: start;
+  min-height: 44px;
+}
+
+.staff-roster :is(input, button, summary, textarea):focus-visible {
+  outline: 3px solid #145c59;
+  outline-offset: 2px;
+}
+
+@media (max-width: 600px) {
+  .staff-roster-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .staff-roster-identity,
+  .staff-roster-warning {
+    grid-column: 1 / -1;
+  }
+}
+
 .staff-inline-form,
 .staff-review-form,
 .staff-lesson-form,
