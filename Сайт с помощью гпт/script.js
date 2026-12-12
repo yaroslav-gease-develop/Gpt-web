@@ -5412,26 +5412,64 @@ function setFilterValue(pageName, key, value) {
   staffFilters[pageName][key] = value;
 }
 
-function renderCuratorFilters(pageName, items) {
-  const teachers = [...new Set(items.map((item) => item.teacherName).filter(Boolean))];
-  const courses = [...new Set(items.map((item) => item.courseTitle).filter(Boolean))];
-  const selectedTeacher = getFilterValue(pageName, "teacher");
-  const selectedCourse = getFilterValue(pageName, "course");
+function getCuratorFilterKey(item, field) {
+  const id = field === "teacher" ? item.teacherId : item.courseId;
+  return id ? `id:${id}` : "unassigned";
+}
 
+function renderCuratorFilterOptions(items, field, selection) {
+  const isTeacher = field === "teacher";
+  const options = new Map();
+  const duplicateCounts = new Map();
+
+  for (const item of items) {
+    const value = getCuratorFilterKey(item, field);
+    if (options.has(value)) {
+      continue;
+    }
+
+    let label;
+    let context = "";
+    if (value === "unassigned") {
+      label = isTeacher ? "Преподаватель не определён" : "Курс не определён";
+    } else {
+      label = isTeacher ? item.teacherName || "Преподаватель без имени" : item.courseTitle || "Курс без названия";
+      context = isTeacher ? item.courseTitle : item.teacherName;
+      duplicateCounts.set(label, (duplicateCounts.get(label) || 0) + 1);
+    }
+    options.set(value, { label, context });
+  }
+
+  const entries = [...options].sort(([left], [right]) => left.localeCompare(right, "en", { numeric: true }));
+  const labelOrders = new Map();
+
+  return entries.map(([value, { label, context }]) => {
+    let text = label;
+    if (value !== "unassigned" && duplicateCounts.get(label) > 1) {
+      const order = (labelOrders.get(label) || 0) + 1;
+      labelOrders.set(label, order);
+      text = `${label}${context ? ` · ${context}` : ""} (вариант ${order})`;
+    }
+
+    return `<option value="${escapeHtml(value)}" ${value === selection ? "selected" : ""}>${escapeHtml(text)}</option>`;
+  }).join("");
+}
+
+function renderCuratorFilters(pageName, items) {
   return `
     <div class="staff-filterbar" data-staff-filter-scope="${escapeHtml(pageName)}">
       <label>
         Преподаватель
         <select data-staff-filter="teacher">
           <option value="">Все</option>
-          ${teachers.map((teacher) => `<option value="${escapeHtml(teacher)}" ${teacher === selectedTeacher ? "selected" : ""}>${escapeHtml(teacher)}</option>`).join("")}
+          ${renderCuratorFilterOptions(items, "teacher", getFilterValue(pageName, "teacher"))}
         </select>
       </label>
       <label>
         Предмет / курс
         <select data-staff-filter="course">
           <option value="">Все</option>
-          ${courses.map((course) => `<option value="${escapeHtml(course)}" ${course === selectedCourse ? "selected" : ""}>${escapeHtml(course)}</option>`).join("")}
+          ${renderCuratorFilterOptions(items, "course", getFilterValue(pageName, "course"))}
         </select>
       </label>
     </div>
@@ -5443,8 +5481,8 @@ function applyCuratorFilters(pageName, items) {
   const selectedCourse = getFilterValue(pageName, "course");
 
   return items.filter((item) => {
-    const teacherMatches = !selectedTeacher || item.teacherName === selectedTeacher;
-    const courseMatches = !selectedCourse || item.courseTitle === selectedCourse;
+    const teacherMatches = !selectedTeacher || getCuratorFilterKey(item, "teacher") === selectedTeacher;
+    const courseMatches = !selectedCourse || getCuratorFilterKey(item, "course") === selectedCourse;
     return teacherMatches && courseMatches;
   });
 }
@@ -5479,17 +5517,6 @@ function renderResourceReviewForm(config, item) {
   `;
 }
 
-function applyCuratorFiltersToStats(pageName, stats) {
-  const selectedTeacher = getFilterValue(pageName, "teacher");
-  const selectedCourse = getFilterValue(pageName, "course");
-
-  return (stats || []).filter((stat) => {
-    const teacherMatches = !selectedTeacher || stat.teacherName === selectedTeacher;
-    const courseMatches = !selectedCourse || stat.courseTitle === selectedCourse;
-    return teacherMatches && courseMatches;
-  });
-}
-
 function renderCuratorHomeworkReviewArea(config, item) {
   if (isCuratorReviewed(item)) {
     return renderCuratorReviewNote(item);
@@ -5510,7 +5537,7 @@ function renderCuratorHomeworkReviewArea(config, item) {
 function renderCuratorHomeworkPageLegacy(pageName, config, items) {
   const filteredItems = applyCuratorFilters(pageName, items);
   const activeItems = filteredItems.filter((item) => !isCuratorReviewed(item)).sort(sortHomeworkItems);
-  const filteredStats = applyCuratorFiltersToStats(pageName, getStaffItems("homeworkStats"));
+  const filteredStats = applyCuratorFilters(pageName, getStaffItems("homeworkStats"));
   const grouped = groupBy(activeItems, getHomeworkLessonGroupKey);
   const groupedEntries = Object.entries(grouped).sort(([, left], [, right]) => sortHomeworkItems(left[0] || {}, right[0] || {}));
 
@@ -5595,12 +5622,17 @@ function renderCuratorHomeworkPage(pageName, config, items) {
   const mode = getStaffHomeworkMode(state.mode);
   const modeConfig = getStaffHomeworkModeConfig(mode);
   const modeTabs = renderHomeworkModeTabs(mode);
+  const filterItems = ["homeworks", "corrections", "analysis", "reviewHomeworks", "reviews"].flatMap((name) => {
+    const config = getStaffHomeworkModeConfig(name);
+    return [...getStaffItems(config.itemsKey), ...getStaffItems(config.statsKey)];
+  });
+  const filters = renderCuratorFilters(pageName, filterItems);
   const filteredItems = applyCuratorFilters(pageName, items).sort(sortHomeworkItems);
-  const filteredStats = applyCuratorFiltersToStats(pageName, getStaffItems(modeConfig.statsKey));
+  const filteredStats = applyCuratorFilters(pageName, getStaffItems(modeConfig.statsKey));
 
   if (filteredItems.length === 0 && filteredStats.length === 0) {
     return `
-      ${renderCuratorFilters(pageName, items)}
+      ${filters}
       ${modeTabs}
       ${renderStaffEmpty("По выбранным фильтрам нет домашних заданий для кураторской оценки.")}
     `;
@@ -5608,7 +5640,7 @@ function renderCuratorHomeworkPage(pageName, config, items) {
 
   if (!state.courseId) {
     return `
-      ${renderCuratorFilters(pageName, items)}
+      ${filters}
       ${modeTabs}
       ${renderHomeworkCourseStep(pageName, filteredStats, { curator: true })}
     `;
@@ -5619,7 +5651,7 @@ function renderCuratorHomeworkPage(pageName, config, items) {
 
   if (!state.lessonKey) {
     return `
-      ${renderCuratorFilters(pageName, items)}
+      ${filters}
       ${modeTabs}
       ${renderHomeworkLessonStep(pageName, courseSummary, lessonSummaries, { curator: true })}
     `;
@@ -5631,7 +5663,7 @@ function renderCuratorHomeworkPage(pageName, config, items) {
     .sort(sortHomeworkItems);
 
   return `
-    ${renderCuratorFilters(pageName, items)}
+    ${filters}
     ${modeTabs}
     ${renderHomeworkLessonWorkspace(pageName, courseSummary, lessonSummary, lessonItems, (item) => renderCuratorHomeworkCard(config, item), { curator: true })}
   `;
@@ -5935,12 +5967,12 @@ function renderCuratorResourcePage(pageName) {
 
   const items = config.items;
 
-  if (items.length === 0) {
-    return renderStaffEmpty(config.empty);
-  }
-
   if (pageName === "homework") {
     return renderCuratorHomeworkPage(pageName, config, items);
+  }
+
+  if (items.length === 0) {
+    return renderStaffEmpty(config.empty);
   }
 
   const filteredItems = applyCuratorFilters(pageName, items);
@@ -12262,8 +12294,8 @@ document.addEventListener("change", (event) => {
   }
 
   setFilterValue(scope, filter.dataset.staffFilter, filter.value);
-  staffDrilldownState[getStaffDrilldownKey(scope)] = {};
-  renderStaffPage(scope);
+  const { mode } = getStaffDrilldown(scope);
+  resetStaffDrilldown(scope, mode ? { mode } : {});
 });
 
 document.addEventListener("submit", (event) => {
