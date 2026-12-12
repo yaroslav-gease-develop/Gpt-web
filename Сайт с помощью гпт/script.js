@@ -559,13 +559,12 @@ let messageStartRoleFilter = "all";
 let messageStartCourseFilter = "all";
 let latestMessageUnreadState = { total: 0, byTab: {} };
 let activeStreamChatId = null;
-let streamsLoaded = false;
+let globalStreamsAuthToken = null;
 let latestGlobalStreams = [];
 let latestCourseStreams = [];
 let latestStudentCalls = [];
 const streamLoadPromises = new Map();
 const renderCache = new WeakMap();
-let streamRefreshStarted = false;
 let librarySpeechStarted = false;
 let currentStaffPage = "messages";
 let staffFilters = {};
@@ -751,12 +750,15 @@ function clearStoredAccount() {
   syncMessageSession();
   showSessionNotice("student");
   clearAccountCookie();
+  globalStreamsAuthToken = null;
   latestGlobalStreams = [];
   latestCourseStreams = [];
   latestStudentCalls = [];
   closeStreamChat();
   document.querySelector("#stream-chat-messages")?.replaceChildren();
-  refreshVisibleStreamCards();
+  setStableHtml(homeStreamList, "");
+  setStableHtml(studyStreamList, "");
+  setStableHtml(courseStreamList, "");
   loadStreams();
 
   try {
@@ -1250,6 +1252,7 @@ function renderLoadingCards(message = "Загружаем данные...", coun
 function openHome(options) {
   showPage("home", "#home", options);
   setActiveNav("home");
+  renderVisibleGlobalStreams();
   loadStreams();
 }
 
@@ -9595,37 +9598,31 @@ async function loadStreamsUncached(courseKey = "") {
 
   if (courseKey) {
     latestCourseStreams = streams;
-    renderStreamCards(courseStreamList, streams);
+    renderVisibleCourseStreams();
+    return streams;
+  }
 
-    if (detailNextStream) {
-      detailNextStream.textContent = streams[0] ? formatStreamDate(streams[0].startsAt) : "нет эфиров";
+  if (globalStreamsAuthToken !== authToken) {
+    latestStudentCalls = [];
+  }
+  globalStreamsAuthToken = authToken;
+  latestGlobalStreams = streams;
+
+  if (!document.hidden && isPageVisible("study")) {
+    let studentCalls = [];
+    try {
+      studentCalls = sortUpcomingEvents(await loadStudentCallsFromApi());
+    } catch (error) {
+      console.info("Созвоны ученика не загружены.", error);
     }
 
-    return streams;
+    if (authToken !== getCurrentAuthToken()) {
+      return streams;
+    }
+    latestStudentCalls = studentCalls;
   }
 
-  streamsLoaded = true;
-  latestGlobalStreams = streams;
-  renderStreamCards(homeStreamList, streams, { limit: 3 });
-
-  let studentCalls = [];
-
-  try {
-    studentCalls = sortUpcomingEvents(await loadStudentCallsFromApi());
-  } catch (error) {
-    studentCalls = [];
-    console.info("Созвоны ученика не загружены.", error);
-  }
-
-  if (authToken !== getCurrentAuthToken()) {
-    return streams;
-  }
-  latestStudentCalls = studentCalls;
-  renderStreamCards(studyStreamList, sortStudyUpcomingEvents([...streams, ...studentCalls]), {
-    limit: 4,
-    emptyText: "Ближайших трансляций и созвонов пока нет.",
-    preserveOrder: true,
-  });
+  renderVisibleGlobalStreams();
   return streams;
 }
 
@@ -9648,42 +9645,73 @@ async function loadStreams(courseKey = "") {
   return promise;
 }
 
-function refreshVisibleStreamCards() {
-  renderStreamCards(homeStreamList, latestGlobalStreams, { limit: 3 });
-  renderStreamCards(studyStreamList, sortStudyUpcomingEvents([...latestGlobalStreams, ...latestStudentCalls]), {
-    limit: 4,
-    emptyText: "Ближайших трансляций и созвонов пока нет.",
-    preserveOrder: true,
-  });
-  renderStreamCards(courseStreamList, latestCourseStreams);
+function renderVisibleGlobalStreams() {
+  if (document.hidden || globalStreamsAuthToken !== getCurrentAuthToken()) {
+    return;
+  }
+  if (isPageVisible("home")) {
+    renderStreamCards(homeStreamList, latestGlobalStreams, { limit: 3 });
+  } else if (isPageVisible("study")) {
+    renderStreamCards(studyStreamList, sortStudyUpcomingEvents([...latestGlobalStreams, ...latestStudentCalls]), {
+      limit: 4,
+      emptyText: "Ближайших трансляций и созвонов пока нет.",
+      preserveOrder: true,
+    });
+  }
+}
 
+function renderVisibleCourseStreams() {
+  if (document.hidden || !courseLoadStatus.hidden || !isPageVisible("course")) {
+    return;
+  }
+
+  if (currentCourseView === "streams") {
+    renderStreamCards(courseStreamList, latestCourseStreams);
+  }
   if (detailNextStream) {
-    const streams = sortUpcomingEvents(latestCourseStreams);
-    detailNextStream.textContent = streams[0] ? formatStreamDate(streams[0].startsAt) : "нет эфиров";
+    const next = latestCourseStreams.find(isFutureEvent);
+    const label = next ? formatStreamDate(next.startsAt) : "нет эфиров";
+    if (detailNextStream.textContent !== label) {
+      detailNextStream.textContent = label;
+    }
   }
 }
 
 function startStreamStatusRefresh() {
-  if (streamRefreshStarted) {
-    return;
-  }
+  const interval = 60 * 1000;
+  let nextRefreshAt = Date.now() + interval;
+  let timer;
 
-  streamRefreshStarted = true;
-  window.setInterval(() => {
+  function scheduleRefresh() {
+    window.clearTimeout(timer);
     if (document.hidden) {
       return;
     }
 
-    refreshVisibleStreamCards();
-
-    if (isPageVisible("home") || isPageVisible("study")) {
-      loadStreams();
+    const now = Date.now();
+    if (now >= nextRefreshAt) {
+      nextRefreshAt = now + interval;
+      if (isPageVisible("home") || isPageVisible("study")) {
+        renderVisibleGlobalStreams();
+        loadStreams();
+      } else if (isPageVisible("course") && courseLoadStatus.hidden) {
+        renderVisibleCourseStreams();
+        loadStreams(currentCourseKey);
+      }
     }
 
-    if (isPageVisible("course")) {
-      loadStreams(currentCourseKey);
+    timer = window.setTimeout(scheduleRefresh, nextRefreshAt - now);
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && Date.now() < nextRefreshAt) {
+      renderVisibleGlobalStreams();
+      renderVisibleCourseStreams();
     }
-  }, 60 * 1000);
+    scheduleRefresh();
+  });
+  window.addEventListener("pageshow", scheduleRefresh);
+  scheduleRefresh();
 }
 
 function getFallbackNotesLibrary() {
@@ -11575,6 +11603,7 @@ function openStudy(tabName = "owned", { chooseTrial = false, focusHeading = fals
   if (chooseTrial || focusHeading) studyTitle.focus({ preventScroll: true });
   setActiveStudyNav();
   setStudyTab(tabName);
+  renderVisibleGlobalStreams();
   loadStreams();
 }
 
@@ -11635,7 +11664,7 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
   setCourseLoadStatus(openPreview ? "Загружаем пробный урок…" : "Загружаем курс…");
   breadcrumbCourse.textContent = "Курс";
   renderCourseData([]);
-  courseStreamList.replaceChildren();
+  setStableHtml(courseStreamList, "");
   detailNextStream.textContent = "загрузка";
   const routeHash = `#course-${courseKey}`;
   const previousEntry = history.state?.tutorRoute;
@@ -11973,6 +12002,9 @@ courseViewButtons.forEach((button) => {
       renderHomeworks(currentLessons);
     }
     setCourseView(courseView);
+    if (courseView === "streams") {
+      renderVisibleCourseStreams();
+    }
     if (activeRoute?.hash.startsWith("#course-")) {
       updateRouteDetails({ courseView });
     }
@@ -13099,10 +13131,6 @@ updateStaffSessionUi(currentStaff);
 
 if (hasAuthenticatedStaff(currentStaff)) {
   loadStaffMe();
-}
-
-if (!streamsLoaded) {
-  loadStreams();
 }
 
 startStreamStatusRefresh();
