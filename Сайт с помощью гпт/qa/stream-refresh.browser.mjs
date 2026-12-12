@@ -34,7 +34,7 @@ function stream(course, title, startsIn, endsIn) {
   };
 }
 
-async function fixture(browser, t, { interceptMath, width = 1440, initialStudy, waitForStreams } = {}) {
+async function fixture(browser, t, { interceptMath, width = 1440, initialStudy, waitForStreams, waitForCalls } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 900 } });
   page.setDefaultTimeout(4500);
   t.after(() => page.close());
@@ -55,6 +55,7 @@ async function fixture(browser, t, { interceptMath, width = 1440, initialStudy, 
     if (url.pathname === "/api/account" && initialStudy) return route.fulfill({ json: student });
     if (url.pathname === "/api/student/calls") {
       requests.push(url.pathname);
+      if (waitForCalls) await waitForCalls;
       return route.fulfill({ json: studentCalls });
     }
     if (url.pathname === "/api/streams") {
@@ -207,7 +208,7 @@ test("Study shows the curator call after a short tab switch during its initial l
   let releaseStreams;
   const waitForStreams = new Promise((resolve) => { releaseStreams = resolve; });
   t.after(() => releaseStreams());
-  const { page, requests, errors, setHidden } = await fixture(browser, t, { initialStudy: true, waitForStreams });
+  const { page, requests, errors, setHidden } = await fixture(browser, t, { initialStudy: true, waitForStreams, width: 390 });
 
   await page.waitForFunction(() => streamLoadPromises.size > 0);
   await page.evaluate(() => { window.initialStudyLoad = Promise.all([...streamLoadPromises.values()]); });
@@ -215,6 +216,8 @@ test("Study shows the curator call after a short tab switch during its initial l
   await page.clock.fastForward(10_000);
   releaseStreams();
   await page.evaluate(() => window.initialStudyLoad);
+  assert.deepEqual(requests, ["/api/streams"]);
+  await setHidden(false);
   await setHidden(false);
 
   const study = page.locator("#study-stream-list");
@@ -224,6 +227,31 @@ test("Study shows the curator call after a short tab switch during its initial l
   } finally {
     t.diagnostic(JSON.stringify({ requests, errors }));
   }
+  assert.deepEqual(requests, ["/api/streams", "/api/student/calls"]);
+  assert.deepEqual(errors, []);
+});
+
+test("Study ignores a delayed curator call after student sign-out", async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH });
+  t.after(() => browser.close());
+
+  let releaseCalls;
+  const waitForCalls = new Promise((resolve) => { releaseCalls = resolve; });
+  t.after(() => releaseCalls());
+  const { page, requests, errors } = await fixture(browser, t, { initialStudy: true, waitForCalls });
+  await page.waitForFunction(() => Boolean(studentCallsRefresh?.promise));
+  await page.evaluate(() => {
+    window.delayedCalls = studentCallsRefresh.promise;
+    location.hash = "#account";
+  });
+  await page.locator("#logout-button").click();
+  await page.evaluate(() => { location.hash = "#study"; });
+  const study = page.locator("#study-stream-list");
+  await study.getByText("Скорый эфир").waitFor();
+
+  releaseCalls();
+  await page.evaluate(() => window.delayedCalls);
+  assert.equal(await study.getByText("Встреча с куратором").count(), 0);
   assert.equal(requests.filter((request) => request === "/api/student/calls").length, 1);
   assert.deepEqual(errors, []);
 });

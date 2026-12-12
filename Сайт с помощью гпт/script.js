@@ -563,6 +563,7 @@ let globalStreamsAuthToken = null;
 let latestGlobalStreams = [];
 let latestCourseStreams = [];
 let latestStudentCalls = [];
+let studentCallsRefresh = null;
 const streamLoadPromises = new Map();
 const renderCache = new WeakMap();
 let librarySpeechStarted = false;
@@ -754,6 +755,7 @@ function clearStoredAccount() {
   latestGlobalStreams = [];
   latestCourseStreams = [];
   latestStudentCalls = [];
+  studentCallsRefresh = null;
   closeStreamChat();
   document.querySelector("#stream-chat-messages")?.replaceChildren();
   setStableHtml(homeStreamList, "");
@@ -9579,6 +9581,33 @@ async function submitStreamChatMessage(event) {
   }
 }
 
+function refreshPendingStudentCalls() {
+  const refresh = studentCallsRefresh;
+  if (!refresh || document.hidden || !isPageVisible("study") || refresh.authToken !== getCurrentAuthToken()) {
+    return;
+  }
+
+  if (!refresh.promise) {
+    refresh.promise = loadStudentCallsFromApi()
+      .then(sortUpcomingEvents)
+      .catch((error) => {
+        console.info("Созвоны ученика не загружены.", error);
+        return [];
+      })
+      .then((calls) => {
+        if (studentCallsRefresh !== refresh) {
+          return;
+        }
+        studentCallsRefresh = null;
+        if (refresh.authToken === getCurrentAuthToken()) {
+          latestStudentCalls = calls;
+          renderVisibleGlobalStreams();
+        }
+      });
+  }
+  return refresh.promise;
+}
+
 async function loadStreamsUncached(courseKey = "") {
   const authToken = getCurrentAuthToken();
   const loadId = courseLoadId;
@@ -9604,25 +9633,20 @@ async function loadStreamsUncached(courseKey = "") {
 
   if (globalStreamsAuthToken !== authToken) {
     latestStudentCalls = [];
+    studentCallsRefresh = null;
   }
   globalStreamsAuthToken = authToken;
   latestGlobalStreams = streams;
 
-  if (!document.hidden && isPageVisible("study")) {
-    let studentCalls = [];
-    try {
-      studentCalls = sortUpcomingEvents(await loadStudentCallsFromApi());
-    } catch (error) {
-      console.info("Созвоны ученика не загружены.", error);
-    }
-
-    if (authToken !== getCurrentAuthToken()) {
-      return streams;
-    }
-    latestStudentCalls = studentCalls;
+  if (hasAuthenticatedAccount() && !studentCallsRefresh) {
+    studentCallsRefresh = { authToken, promise: null };
   }
-
-  renderVisibleGlobalStreams();
+  const calls = refreshPendingStudentCalls();
+  if (calls) {
+    await calls;
+  } else {
+    renderVisibleGlobalStreams();
+  }
   return streams;
 }
 
@@ -9707,6 +9731,7 @@ function startStreamStatusRefresh() {
     if (!document.hidden && Date.now() < nextRefreshAt) {
       renderVisibleGlobalStreams();
       renderVisibleCourseStreams();
+      refreshPendingStudentCalls();
     }
     scheduleRefresh();
   });
