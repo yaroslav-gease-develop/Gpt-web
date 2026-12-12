@@ -220,3 +220,26 @@ test("Поиск, неоднозначные тёзки и черновики в
     }
   }
 });
+
+test("Одноимённые группы различимы при поиске ученика в обеих", async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+
+  const students = [
+    { studentId: 1, studentName: "Анна Примерова", courseId: 7, courseSlug: "algebra-monday", courseTitle: "Алгебра", grade: "7", progressPercent: 24 },
+    { studentId: 1, studentName: "Анна Примерова", courseId: 8, courseSlug: "algebra-wednesday", courseTitle: "Алгебра", grade: "7", progressPercent: 24 },
+  ];
+  for (const role of ["Teacher", "Curator"]) {
+    await t.test(role, async (scenario) => {
+      const { content } = await openWorkspace(scenario, browser, { role, route: "students" }, 390, { students });
+      await content.getByLabel("Поиск по имени").fill("Анна Примерова");
+
+      const groups = content.locator("[data-staff-roster-group]:visible");
+      assert.equal(await groups.count(), 2);
+      assert.match(await content.locator("[data-staff-roster-count]").textContent(), /Учеников: 1 · Записей на курсах: 2/);
+
+      const groupText = await groups.allInnerTexts();
+      assert.notEqual(groupText[0], groupText[1], "Пользователь должен видеть, к какой группе относится каждая из двух одинаковых записей");
+    });
+  }
+});
