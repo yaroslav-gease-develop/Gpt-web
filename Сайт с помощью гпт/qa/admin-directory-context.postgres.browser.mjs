@@ -83,6 +83,20 @@ async function expectScroll(page, before) {
   assert.ok(Math.abs(after - before) <= 2, `Directory scroll changed from ${before} to ${after}`);
 }
 
+async function openCard(summary) {
+  // Cards use content-visibility, so layout can shift as Chromium scrolls the target into view.
+  // Capture the scroll position at the opening action, before the browser opens the details.
+  await summary.evaluate((node) => {
+    node.addEventListener("click", () => {
+      node.dataset.qaScrollBeforeOpen = String(scrollY);
+    }, { capture: true, once: true });
+  });
+  await summary.click();
+  const before = Number(await summary.getAttribute("data-qa-scroll-before-open"));
+  assert.ok(before > 500, "Fixture must exercise a scrolled list");
+  return before;
+}
+
 async function verifyDirectory(page, origin, { section, id, field, saveLabel, successText }) {
   const directory = page.locator(`[data-admin-directory="${section}"]`);
   const search = directory.getByRole("searchbox");
@@ -94,9 +108,7 @@ async function verifyDirectory(page, origin, { section, id, field, saveLabel, su
   await search.fill(term);
   await expectCount(directory, 24);
   await summary.evaluate((node) => node.scrollIntoView({ block: "center", behavior: "instant" }));
-  const before = await page.evaluate(() => scrollY);
-  assert.ok(before > 500, "Fixture must exercise a scrolled list");
-  await summary.click();
+  const before = await openCard(summary);
   await card.locator("details[open]").waitFor();
   await page.keyboard.press("Escape");
   await card.locator("details[open]").waitFor({ state: "hidden" });
@@ -104,7 +116,7 @@ async function verifyDirectory(page, origin, { section, id, field, saveLabel, su
   await expectCount(directory, 24);
   await expectScroll(page, before);
 
-  await summary.click();
+  const beforeSave = await openCard(summary);
   const form = card.locator(`form:has(input[name="${field}"])`);
   const name = form.locator('[name="firstName"]');
   await name.fill(renamed);
@@ -119,7 +131,7 @@ async function verifyDirectory(page, origin, { section, id, field, saveLabel, su
   await expectCount(directory, 23);
   assert.equal(await search.inputValue(), term);
   assert.equal(await card.isVisible(), false);
-  await expectScroll(page, before);
+  await expectScroll(page, beforeSave);
 
   await search.fill(noMatch);
   await expectCount(directory, 0);
