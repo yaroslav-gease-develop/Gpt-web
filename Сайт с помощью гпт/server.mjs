@@ -8034,14 +8034,28 @@ app.get(["/", "/index.html"], (_request, response) => {
   response.set("Cache-Control", "no-store, max-age=0");
   response.sendFile(path.join(rootDir, "index.html"));
 });
-app.get("/script.js", (_request, response) => {
-  response.set("Cache-Control", "no-store, max-age=0");
-  response.type("text/javascript").sendFile(path.join(rootDir, "script.js"));
-});
-app.get("/styles.css", (_request, response) => {
-  response.set("Cache-Control", "no-store, max-age=0");
-  response.type("text/css").sendFile(path.join(rootDir, "styles.css"));
-});
+
+async function readPublicResource(filePath) {
+  const contents = await fs.readFile(filePath);
+  const etag = crypto.createHash("sha256").update(contents).digest("hex");
+  return { contents, etag: `"${etag}"` };
+}
+
+for (const [fileName, contentType] of [["script.js", "text/javascript"], ["styles.css", "text/css"]]) {
+  const filePath = path.join(rootDir, fileName);
+  // Each deployment serves a fixed build. During development, pick up local edits.
+  const deployedResource = isProduction && !seedDemo ? await readPublicResource(filePath) : null;
+  app.get(`/${fileName}`, async (_request, response, next) => {
+    try {
+      const { contents, etag } = deployedResource ?? await readPublicResource(filePath);
+      response.set("Cache-Control", "public, no-cache");
+      response.set("ETag", etag);
+      response.type(contentType).send(contents);
+    } catch (error) {
+      next(error);
+    }
+  });
+}
 app.get("*", (_request, response) => {
   response.set("Cache-Control", "no-store, max-age=0");
   response.sendFile(path.join(rootDir, "index.html"));
