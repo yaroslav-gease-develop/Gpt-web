@@ -6,6 +6,8 @@ const loginError = byId("login-error");
 const logout = byId("logout");
 const family = byId("family");
 const help = byId("help");
+const coursesTitle = byId("courses-title");
+const openHelp = () => help.showModal();
 let requestVersion = 0;
 
 const request = (path, options) => fetch("/api/parent/" + path, { cache: "no-store", ...options });
@@ -19,17 +21,19 @@ function clearProfile() {
   byId("action").replaceChildren();
 }
 
+function createActionButton(text, action) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = text;
+  button.addEventListener("click", action);
+  return button;
+}
+
 function showStatus(message, actionText, action) {
   feedback.hidden = false;
   feedback.textContent = message;
   byId("action").replaceChildren();
-  if (action) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = actionText;
-    button.addEventListener("click", action);
-    byId("action").append(button);
-  }
+  if (action) byId("action").append(createActionButton(actionText, action));
 }
 
 function showLogin(message = "", focus = false) {
@@ -67,7 +71,7 @@ async function loadChild(id) {
       return;
     }
     if (response.status === 404) {
-      showStatus("Связь с этим профилем недоступна.", "Написать администратору", () => help.showModal());
+      showStatus("Связь с этим профилем недоступна.", "Написать администратору", openHelp);
       return;
     }
     if (!response.ok) throw new Error("Profile unavailable");
@@ -77,11 +81,14 @@ async function loadChild(id) {
     feedback.hidden = true;
     const label = document.createElement("p");
     label.textContent = "Выбран профиль: " + childLabel(profile) + ".";
-    byId("profile").replaceChildren(label);
+    byId("profile").replaceChildren(label, createActionButton("Написать администратору", openHelp));
     byId("profile").hidden = false;
   } catch {
     if (version !== requestVersion) return;
-    showStatus("Не удалось загрузить профиль ребёнка.", "Повторить", () => loadChild(id));
+    showStatus("Не удалось загрузить профиль ребёнка.", "Повторить", () => {
+      coursesTitle.focus();
+      void loadChild(id);
+    });
   }
 }
 
@@ -106,7 +113,7 @@ async function loadFamily({ focus = false } = {}) {
     if (version !== requestVersion) return;
     showFamily(false);
     if (!children.length) {
-      showStatus("Семейной связи нет. Данные ребёнка недоступны.", "Написать администратору", () => help.showModal());
+      showStatus("Семейной связи нет. Данные ребёнка недоступны.", "Написать администратору", openHelp);
       return;
     }
     if (children.length === 1) {
