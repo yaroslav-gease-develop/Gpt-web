@@ -1,1 +1,133 @@
-aW1wb3J0IGFzc2VydCBmcm9tICJub2RlOmFzc2VydC9zdHJpY3QiOwppbXBvcnQgeyBjcmVhdGVIYXNoLCByYW5kb21CeXRlcyB9IGZyb20gIm5vZGU6Y3J5cHRvIjsKaW1wb3J0IHsgdGVzdCB9IGZyb20gIm5vZGU6dGVzdCI7CgppbXBvcnQgeyBjaHJvbWl1bSB9IGZyb20gInBsYXl3cmlnaHQtY29yZSI7CgppbXBvcnQgeyB3aXRoQXBwLCB3aXRoVGVtcG9yYXJ5RGF0YWJhc2UgfSBmcm9tICIuL2xvY2FsLXBvc3RncmVzLm1qcyI7Cgpjb25zdCBzaG9ydE5hbWUgPSAi0KLQtdGB0YLQvtCy0LDRjyDQkdC10LfQmtC+0L3RgtCw0LrRgtC+0LIiOwpjb25zdCBsb25nTmFtZSA9IGDQotC10YHRgtC+0LLQsNGPICR7ItCQ0L3QvdCwLdCc0LDRgNC40Y8tIi5yZXBlYXQoMTQpfdCY0LLQsNC90L7QstCwYDsKY29uc3Qgb3V0c2lkZU5hbWUgPSAi0KLQtdGB0YLQvtCy0YvQuSDQlNGA0YPQs9C+0LnQmtGD0YDRgSI7Cgphc3luYyBmdW5jdGlvbiBzZWVkQ3VyYXRvcihkYiwgc3VmZml4KSB7CiAgY29uc3QgbG9naW4gPSBgZml4dHVyZS1zdHVkZW50cy0ke3N1ZmZpeH1gOwogIGNvbnN0IHBhc3N3b3JkID0gcmFuZG9tQnl0ZXMoMjQpLnRvU3RyaW5nKCJoZXgiKTsKICBjb25zdCB7IHJvd3M6IFt7IGlkOiBjdXJhdG9ySWQgfV0gfSA9IGF3YWl0IGRiLnF1ZXJ5KAogICAgIklOU0VSVCBJTlRPIGN1cmF0b3JzIChmaXJzdF9uYW1lLCBsYXN0X25hbWUpIFZBTFVFUyAoJ9Ci0LXRgdGC0L7QstGL0LknLCAkMSkgUkVUVVJOSU5HIGlkIiwKICAgIFtzdWZmaXhdLAogICk7CiAgYXdhaXQgZGIucXVlcnkoCiAgICAiSU5TRVJUIElOVE8gc3RhZmZfYWNjb3VudHMgKHJvbGUsIGN1cmF0b3JfaWQsIGxvZ2luLCBwYXNzd29yZF9oYXNoKSBWQUxVRVMgKCdDdXJhdG9yJywgJDEsICQyLCAkMykiLAogICAgW2N1cmF0b3JJZCwgbG9naW4sIGNyZWF0ZUhhc2goInNoYTI1NiIpLnVwZGF0ZShwYXNzd29yZCkuZGlnZXN0KCJoZXgiKV0sCiAgKTsKICBjb25zdCB7IHJvd3M6IFt7IGlkOiBjb3Vyc2VJZCB9XSB9ID0gYXdhaXQgZGIucXVlcnkoCiAgICAiSU5TRVJUIElOVE8gY291cnNlcyAoc2x1ZywgdGl0bGUsIGN1cmF0b3JfaWQpIFZBTFVFUyAoJDEsICQyLCAkMykgUkVUVVJOSU5HIGlkIiwKICAgIFtgZml4dHVyZS1zdHVkZW50cy0ke3N1ZmZpeH1gLCBg0KLQtdGB0YLQvtCy0YvQuSDQutGD0YDRgSAke3N1ZmZpeH1gLCBjdXJhdG9ySWRdLAogICk7CiAgcmV0dXJuIHsgbG9naW4sIHBhc3N3b3JkLCBjb3Vyc2VJZCB9Owp9Cgphc3luYyBmdW5jdGlvbiBzZWVkU3R1ZGVudChkYiwgY291cnNlSWQsIG5hbWUsIGVtYWlsID0gbnVsbCkgewogIGNvbnN0IFtmaXJzdE5hbWUsIGxhc3ROYW1lXSA9IG5hbWUuc3BsaXQoIiAiKTsKICBjb25zdCB7IHJvd3M6IFt7IGlkIH1dIH0gPSBhd2FpdCBkYi5xdWVyeSgKICAgICJJTlNFUlQgSU5UTyBzdHVkZW50cyAoZmlyc3RfbmFtZSwgbGFzdF9uYW1lLCBlbWFpbCkgVkFMVUVTICgkMSwgJDIsICQzKSBSRVRVUk5JTkcgaWQiLAogICAgW2ZpcnN0TmFtZSwgbGFzdE5hbWUsIGVtYWlsXSwKICApOwogIGF3YWl0IGRiLnF1ZXJ5KCJJTlNFUlQgSU5UTyBjb3Vyc2VfZW5yb2xsbWVudHMgKGNvdXJzZV9pZCwgc3R1ZGVudF9pZCkgVkFMVUVTICgkMSwgJDIpIiwgW2NvdXJzZUlkLCBpZF0pOwogIHJldHVybiB7IGlkLCBuYW1lLCBlbWFpbCB9Owp9Cgphc3luYyBmdW5jdGlvbiB2ZXJpZnlSb3N0ZXIoYnJvd3Nlciwgb3JpZ2luLCB3aWR0aCwgY3VyYXRvciwgZXhwZWN0ZWQpIHsKICBjb25zdCBjb250ZXh0ID0gYXdhaXQgYnJvd3Nlci5uZXdDb250ZXh0KHsgdmlld3BvcnQ6IHsgd2lkdGgsIGhlaWdodDogOTAwIH0sIHNlcnZpY2VXb3JrZXJzOiAiYmxvY2siIH0pOwogIHRyeSB7CiAgICBjb250ZXh0LnNldERlZmF1bHRUaW1lb3V0KDgwMDApOwogICAgYXdhaXQgY29udGV4dC5yb3V0ZSgiKiovKiIsIChyb3V0ZSkgPT4KICAgICAgbmV3IFVSTChyb3V0ZS5yZXF1ZXN0KCkudXJsKCkpLm9yaWdpbiA9PT0gb3JpZ2luID8gcm91dGUuY29udGludWUoKSA6IHJvdXRlLmFib3J0KCkpOwogICAgY29uc3QgcGFnZSA9IGF3YWl0IGNvbnRleHQubmV3UGFnZSgpOwogICAgY29uc3QgZXJyb3JzID0gW107CiAgICBwYWdlLm9uKCJwYWdlZXJyb3IiLCAoZXJyb3IpID0+IGVycm9ycy5wdXNoKGVycm9yLm1lc3NhZ2UpKTsKICAgIGF3YWl0IHBhZ2UuZ290byhgJHtvcmlnaW59LyNhY2NvdW50YCk7CiAgICBhd2FpdCBwYWdlLmdldEJ5Um9sZSgidGFiIiwgeyBuYW1lOiAi0JrQvtC80LDQvdC00LAiLCBleGFjdDogdHJ1ZSB9KS5jbGljaygpOwogICAgY29uc3QgZm9ybSA9IHBhZ2UubG9jYXRvcigiI3N0YWZmLWxvZ2luLWZvcm0iKTsKICAgIGF3YWl0IGZvcm0uZ2V0QnlSb2xlKCJjb21ib2JveCIsIHsgbmFtZTogL17QoNC+0LvRjC8gfSkuc2VsZWN0T3B0aW9uKCJDdXJhdG9yIik7CiAgICBhd2FpdCBmb3JtLmdldEJ5TGFiZWwoItCb0L7Qs9C40L0iKS5maWxsKGN1cmF0b3IubG9naW4pOwogICAgYXdhaXQgZm9ybS5nZXRCeUxhYmVsKCLQn9Cw0YDQvtC70YwiKS5maWxsKGN1cmF0b3IucGFzc3dvcmQpOwogICAgY29uc3QgW2xvZ2luLCB3b3Jrc3BhY2VdID0gYXdhaXQgUHJvbWlzZS5hbGwoWwogICAgICBwYWdlLndhaXRGb3JSZXNwb25zZSgocmVzcG9uc2UpID0+CiAgICAgICAgcmVzcG9uc2UudXJsKCkgPT09IGAke29yaWdpbn0vYXBpL3N0YWZmL2xvZ2luYCAmJiByZXNwb25zZS5yZXF1ZXN0KCkubWV0aG9kKCkgPT09ICJQT1NUIiksCiAgICAgIHBhZ2Uud2FpdEZvclJlc3BvbnNlKChyZXNwb25zZSkgPT4KICAgICAgICByZXNwb25zZS51cmwoKSA9PT0gYCR7b3JpZ2lufS9hcGkvc3RhZmYvd29ya3NwYWNlYCAmJiByZXNwb25zZS5yZXF1ZXN0KCkubWV0aG9kKCkgPT09ICJHRVQiKSwKICAgICAgZm9ybS5nZXRCeVJvbGUoImJ1dHRvbiIsIHsgbmFtZTogItCS0L7QudGC0LgiLCBleGFjdDogdHJ1ZSB9KS5jbGljaygpLAogICAgXSk7CiAgICBhc3NlcnQuZXF1YWwobG9naW4uc3RhdHVzKCksIDIwMCk7CiAgICBjb25zdCBwcm9maWxlID0gYXdhaXQgbG9naW4uanNvbigpOwogICAgYXNzZXJ0LmVxdWFsKHByb2ZpbGUuc291cmNlLCAiZGF0YWJhc2UiKTsKICAgIGFzc2VydC5lcXVhbChwcm9maWxlLnN0YWZmPy5yb2xlLCAiQ3VyYXRvciIpOwogICAgYXNzZXJ0LmVxdWFsKHdvcmtzcGFjZS5zdGF0dXMoKSwgMjAwKTsKICAgIGNvbnN0IHBheWxvYWQgPSBhd2FpdCB3b3Jrc3BhY2UuanNvbigpOwogICAgYXNzZXJ0LmRlZXBFcXVhbChwYXlsb2FkLnN0dWRlbnRzLm1hcCgoc3R1ZGVudCkgPT4gKHsKICAgICAgaWQ6IHN0dWRlbnQuc3R1ZGVudElkLCBuYW1lOiBzdHVkZW50LnN0dWRlbnROYW1lLCBlbWFpbDogc3R1ZGVudC5lbWFpbCwKICAgIH0pKS5zb3J0KChhLCBiKSA9PiBhLmlkIC0gYi5pZCksIGV4cGVjdGVkKTsKICAgIGFzc2VydC5vayhwYXlsb2FkLnN0dWRlbnRzLmV2ZXJ5KChzdHVkZW50KSA9PiBzdHVkZW50LmNvdXJzZUlkID09PSBjdXJhdG9yLmNvdXJzZUlkKSk7CgogICAgYXdhaXQgcGFnZS5sb2NhdG9yKCcjc3RhZmYtc2lkZS1uYXYgW2RhdGEtc3RhZmYtcGFnZT0ic3R1ZGVudHMiXScpLmNsaWNrKCk7CiAgICBjb25zdCBjb250ZW50ID0gcGFnZS5sb2NhdG9yKCIjc3RhZmYtd29ya3NwYWNlLWNvbnRlbnQiKTsKICAgIGlmIChleHBlY3RlZC5sZW5ndGggPT09IDApIHsKICAgICAgYXdhaXQgY29udGVudC5nZXRCeVRleHQoItCj0YfQtdC90LjQutC4INC/0L4g0LLQsNGI0LjQvCDQutGD0YDRgdCw0Lwg0L/QvtC60LAg0L3QtSDQvdCw0LnQtNC10L3Riy4iLCB7IGV4YWN0OiB0cnVlIH0pLndhaXRGb3IoKTsKICAgICAgYXNzZXJ0LmVxdWFsKGF3YWl0IGNvbnRlbnQubG9jYXRvcigiLnN0YWZmLWNhcmQiKS5jb3VudCgpLCAwKTsKICAgIH0gZWxzZSB7CiAgICAgIGZvciAoY29uc3Qgc3R1ZGVudCBvZiBleHBlY3RlZCkgewogICAgICAgIGNvbnN0IGhlYWRpbmcgPSBwYWdlLmdldEJ5Um9sZSgiaGVhZGluZyIsIHsgbmFtZTogc3R1ZGVudC5uYW1lLCBleGFjdDogdHJ1ZSB9KTsKICAgICAgICBjb25zdCBjYXJkID0gY29udGVudC5sb2NhdG9yKCIuc3RhZmYtY2FyZCIpLmZpbHRlcih7IGhhczogaGVhZGluZyB9KTsKICAgICAgICBhd2FpdCBjYXJkLndhaXRGb3IoKTsKICAgICAgICBhd2FpdCBjYXJkLmdldEJ5VGV4dChzdHVkZW50LmVtYWlsID8/ICLQmtC+0L3RgtCw0LrRgtGLINC90LUg0YPQutCw0LfQsNC90YsiLCB7IGV4YWN0OiB0cnVlIH0pLndhaXRGb3IoKTsKICAgICAgICBhd2FpdCBjYXJkLmxvY2F0b3IoInN1bW1hcnkiKS5maWx0ZXIoeyBoYXNUZXh0OiAi0JrQvtC80LzQtdC90YLQsNGA0LjQuSDQuiDRg9GH0LXQvdC40LrRgyIgfSkuY2xpY2soKTsKICAgICAgICBjb25zdCBzYXZlID0gY2FyZC5nZXRCeVJvbGUoImJ1dHRvbiIsIHsgbmFtZTogItCh0L7RhdGA0LDQvdC40YLRjCIsIGV4YWN0OiB0cnVlIH0pOwogICAgICAgIGF3YWl0IHNhdmUuc2Nyb2xsSW50b1ZpZXdJZk5lZWRlZCgpOwogICAgICAgIGNvbnN0IGJveCA9IGF3YWl0IHNhdmUuYm91bmRpbmdCb3goKTsKICAgICAgICBhc3NlcnQub2soYm94ICYmIGJveC54ID49IC0xICYmIGJveC54ICsgYm94LndpZHRoIDw9IHdpZHRoICsgMSwKICAgICAgICAgICLQmtC90L7Qv9C60LAg0YHQvtGF0YDQsNC90LXQvdC40Y8g0LTQvtC70LbQvdCwINC/0L7QvNC10YnQsNGC0YzRgdGPINC90LAg0Y3QutGA0LDQvdC1Iik7CiAgICAgICAgYXdhaXQgc2F2ZS5jbGljayh7IHRyaWFsOiB0cnVlIH0pOwogICAgICB9CiAgICAgIGFzc2VydC5lcXVhbChhd2FpdCBjb250ZW50LmxvY2F0b3IoIi5zdGFmZi1jYXJkIikuY291bnQoKSwgZXhwZWN0ZWQubGVuZ3RoKTsKICAgIH0KICAgIGFzc2VydC5lcXVhbChhd2FpdCBjb250ZW50LmdldEJ5VGV4dChvdXRzaWRlTmFtZSwgeyBleGFjdDogdHJ1ZSB9KS5jb3VudCgpLCAwKTsKICAgIGFzc2VydC5kb2VzTm90TWF0Y2goYXdhaXQgY29udGVudC5pbm5lclRleHQoKSwgL1xiKD86dW5kZWZpbmVkfE5hTilcYi8pOwogICAgYXNzZXJ0Lm9rKGF3YWl0IHBhZ2UuZXZhbHVhdGUoKCkgPT4gZG9jdW1lbnQuZG9jdW1lbnRFbGVtZW50LnNjcm9sbFdpZHRoIDw9IGlubmVyV2lkdGggKyAxKSwKICAgICAgItCh0YLRgNCw0L3QuNGG0LAg0L3QtSDQtNC+0LvQttC90LAg0L/RgNC+0LrRgNGD0YfQuNCy0LDRgtGM0YHRjyDQv9C+INCz0L7RgNC40LfQvtC90YLQsNC70LgiKTsKICAgIGFzc2VydC5kZWVwRXF1YWwoZXJyb3JzLCBbXSwgItCd0LXQvtCx0YDQsNCx0L7RgtCw0L3QvdGL0LUg0L7RiNC40LHQutC4IENocm9taXVtIik7CiAgfSBmaW5hbGx5IHsKICAgIGF3YWl0IGNvbnRleHQuY2xvc2UoKTsKICB9Cn0KCnRlc3QoItCh0L/QuNGB0L7QuiDRg9GH0LXQvdC40LrQvtCyINC60YPRgNCw0YLQvtGA0LAg0YHQviDRiNGC0LDRgtC90YvQvCDQstGF0L7QtNC+0Lwg0Lgg0LvQvtC60LDQu9GM0L3QvtC5IFBvc3RncmVTUUwiLCB7IHRpbWVvdXQ6IDE4MF8wMDAgfSwgYXN5bmMgKHQpID0+IHsKICBhd2FpdCB3aXRoVGVtcG9yYXJ5RGF0YWJhc2UoImN1cmF0b3Jfc3R1ZGVudHMiLCBhc3luYyAoZGIsIHVybCkgPT4gewogICAgYXdhaXQgd2l0aEFwcCh1cmwsIGFzeW5jIChvcmlnaW4pID0+IHsKICAgICAgY29uc3QgZW1wdHkgPSBhd2FpdCBzZWVkQ3VyYXRvcihkYiwgImVtcHR5Iik7CiAgICAgIGNvbnN0IHBvcHVsYXRlZCA9IGF3YWl0IHNlZWRDdXJhdG9yKGRiLCAicG9wdWxhdGVkIik7CiAgICAgIGNvbnN0IG91dHNpZGUgPSBhd2FpdCBzZWVkQ3VyYXRvcihkYiwgIm91dHNpZGUiKTsKICAgICAgY29uc3QgZXhwZWN0ZWQgPSBbCiAgICAgICAgYXdhaXQgc2VlZFN0dWRlbnQoZGIsIHBvcHVsYXRlZC5jb3Vyc2VJZCwgc2hvcnROYW1lKSwKICAgICAgICBhd2FpdCBzZWVkU3R1ZGVudChkYiwgcG9wdWxhdGVkLmNvdXJzZUlkLCBsb25nTmFtZSwgImZpeHR1cmVAZXhhbXBsZS5pbnZhbGlkIiksCiAgICAgIF07CiAgICAgIGF3YWl0IHNlZWRTdHVkZW50KGRiLCBvdXRzaWRlLmNvdXJzZUlkLCBvdXRzaWRlTmFtZSk7CiAgICAgIGNvbnN0IGJyb3dzZXIgPSBhd2FpdCBjaHJvbWl1bS5sYXVuY2goewogICAgICAgIGV4ZWN1dGFibGVQYXRoOiBwcm9jZXNzLmVudi5DSFJPTUlVTV9QQVRILAogICAgICAgIGFyZ3M6IFsiLS1kaXNhYmxlLWdwdSIsICItLWRpc2FibGUtZGV2LXNobS11c2FnZSJdLAogICAgICB9KTsKICAgICAgdHJ5IHsKICAgICAgICB0LmRpYWdub3N0aWMoYE5vZGUgJHtwcm9jZXNzLnZlcnNpb259LCBDaHJvbWl1bSAke2Jyb3dzZXIudmVyc2lvbigpfWApOwogICAgICAgIGZvciAoY29uc3Qgd2lkdGggb2YgWzM2MCwgMTQ0MF0pIHsKICAgICAgICAgIGF3YWl0IHQudGVzdChgJHt3aWR0aH0gQ1NTIHB4IMK3INC/0YPRgdGC0L7QuSDRgdC/0LjRgdC+0LpgLCAoKSA9PiB2ZXJpZnlSb3N0ZXIoYnJvd3Nlciwgb3JpZ2luLCB3aWR0aCwgZW1wdHksIFtdKSk7CiAgICAgICAgICBhd2FpdCB0LnRlc3QoYCR7d2lkdGh9IENTUyBweCDCtyDQvdC10L/QvtC70L3Ri9C1INC00LDQvdC90YvQtSDQuCDQtNC70LjQvdC90L7QtSDQuNC80Y9gLAogICAgICAgICAgICAoKSA9PiB2ZXJpZnlSb3N0ZXIoYnJvd3Nlciwgb3JpZ2luLCB3aWR0aCwgcG9wdWxhdGVkLCBleHBlY3RlZCkpOwogICAgICAgIH0KICAgICAgfSBmaW5hbGx5IHsKICAgICAgICBhd2FpdCBicm93c2VyLmNsb3NlKCk7CiAgICAgIH0KICAgIH0pOwogIH0pOwogIHQuZGlhZ25vc3RpYygi0JLRgNC10LzQtdC90L3QsNGPINCx0LDQt9CwINGD0LTQsNC70LXQvdCwLCDQvtGC0YHRg9GC0YHRgtCy0LjQtSDQv9GA0L7QstC10YDQtdC90L4g0LIgcGdfZGF0YWJhc2UuIik7Cn0pOwo=
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import { test } from "node:test";
+
+import { chromium } from "playwright-core";
+
+import { withApp, withTemporaryDatabase } from "./local-postgres.mjs";
+
+const shortName = "Тестовая БезКонтактов";
+const longName = `Тестовая ${"Анна-Мария-".repeat(14)}Иванова`;
+const outsideName = "Тестовый ДругойКурс";
+
+async function seedCurator(db, suffix) {
+  const login = `fixture-students-${suffix}`;
+  const password = randomBytes(24).toString("hex");
+  const { rows: [{ id: curatorId }] } = await db.query(
+    "INSERT INTO curators (first_name, last_name) VALUES ('Тестовый', $1) RETURNING id",
+    [suffix],
+  );
+  await db.query(
+    "INSERT INTO staff_accounts (role, curator_id, login, password_hash) VALUES ('Curator', $1, $2, $3)",
+    [curatorId, login, createHash("sha256").update(password).digest("hex")],
+  );
+  const { rows: [{ id: courseId }] } = await db.query(
+    "INSERT INTO courses (slug, title, curator_id) VALUES ($1, $2, $3) RETURNING id",
+    [`fixture-students-${suffix}`, `Тестовый курс ${suffix}`, curatorId],
+  );
+  return { login, password, courseId };
+}
+
+async function seedStudent(db, courseId, name, email = null) {
+  const [firstName, lastName] = name.split(" ");
+  const { rows: [{ id }] } = await db.query(
+    "INSERT INTO students (first_name, last_name, email) VALUES ($1, $2, $3) RETURNING id",
+    [firstName, lastName, email],
+  );
+  await db.query("INSERT INTO course_enrollments (course_id, student_id) VALUES ($1, $2)", [courseId, id]);
+  return { id, name, email };
+}
+
+async function verifyRoster(browser, origin, width, curator, expected) {
+  const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: "block" });
+  try {
+    context.setDefaultTimeout(8000);
+    await context.route("**/*", (route) =>
+      new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(`${origin}/#account`);
+    await page.getByRole("tab", { name: "Команда", exact: true }).click();
+    const form = page.locator("#staff-login-form");
+    await form.getByRole("combobox", { name: /^Роль/ }).selectOption("Curator");
+    await form.getByLabel("Логин").fill(curator.login);
+    await form.getByLabel("Пароль").fill(curator.password);
+    const [login, workspace] = await Promise.all([
+      page.waitForResponse((response) =>
+        response.url() === `${origin}/api/staff/login` && response.request().method() === "POST"),
+      page.waitForResponse((response) =>
+        response.url() === `${origin}/api/staff/workspace` && response.request().method() === "GET"),
+      form.getByRole("button", { name: "Войти", exact: true }).click(),
+    ]);
+    assert.equal(login.status(), 200);
+    const profile = await login.json();
+    assert.equal(profile.source, "database");
+    assert.equal(profile.staff?.role, "Curator");
+    assert.equal(workspace.status(), 200);
+    const payload = await workspace.json();
+    assert.deepEqual(payload.students.map((student) => ({
+      id: student.studentId, name: student.studentName, email: student.email,
+    })).sort((a, b) => a.id - b.id), expected);
+    assert.ok(payload.students.every((student) => student.courseId === curator.courseId));
+
+    await page.locator('#staff-side-nav [data-staff-page="students"]').click();
+    const content = page.locator("#staff-workspace-content");
+    if (expected.length === 0) {
+      await content.getByText("Ученики по вашим курсам пока не найдены.", { exact: true }).waitFor();
+      assert.equal(await content.locator(".staff-card").count(), 0);
+    } else {
+      for (const student of expected) {
+        const heading = page.getByRole("heading", { name: student.name, exact: true });
+        const card = content.locator(".staff-card").filter({ has: heading });
+        await card.waitFor();
+        await card.getByText(student.email ?? "Контакты не указаны", { exact: true }).waitFor();
+        await card.locator("summary").filter({ hasText: "Комментарий к ученику" }).click();
+        const save = card.getByRole("button", { name: "Сохранить", exact: true });
+        await save.scrollIntoViewIfNeeded();
+        const box = await save.boundingBox();
+        assert.ok(box && box.x >= -1 && box.x + box.width <= width + 1,
+          "Кнопка сохранения должна помещаться на экране");
+        await save.click({ trial: true });
+      }
+      assert.equal(await content.locator(".staff-card").count(), expected.length);
+    }
+    assert.equal(await content.getByText(outsideName, { exact: true }).count(), 0);
+    assert.doesNotMatch(await content.innerText(), /\b(?:undefined|NaN)\b/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      "Страница не должна прокручиваться по горизонтали");
+    assert.deepEqual(errors, [], "Необработанные ошибки Chromium");
+  } finally {
+    await context.close();
+  }
+}
+
+test("Список учеников куратора со штатным входом и локальной PostgreSQL", { timeout: 180_000 }, async (t) => {
+  await withTemporaryDatabase("curator_students", async (db, url) => {
+    await withApp(url, async (origin) => {
+      const empty = await seedCurator(db, "empty");
+      const populated = await seedCurator(db, "populated");
+      const outside = await seedCurator(db, "outside");
+      const expected = [
+        await seedStudent(db, populated.courseId, shortName),
+        await seedStudent(db, populated.courseId, longName, "fixture@example.invalid"),
+      ];
+      await seedStudent(db, outside.courseId, outsideName);
+      const browser = await chromium.launch({
+        executablePath: process.env.CHROMIUM_PATH,
+        args: ["--disable-gpu", "--disable-dev-shm-usage"],
+      });
+      try {
+        t.diagnostic(`Node ${process.version}, Chromium ${browser.version()}`);
+        for (const width of [360, 1440]) {
+          await t.test(`${width} CSS px · пустой список`, () => verifyRoster(browser, origin, width, empty, []));
+          await t.test(`${width} CSS px · неполные данные и длинное имя`,
+            () => verifyRoster(browser, origin, width, populated, expected));
+        }
+      } finally {
+        await browser.close();
+      }
+    });
+  });
+  t.diagnostic("Временная база удалена, отсутствие проверено в pg_database.");
+});
