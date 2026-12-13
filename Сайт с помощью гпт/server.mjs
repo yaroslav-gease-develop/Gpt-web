@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import express from "express";
 import pg from "pg";
+import { parentRouter } from "./parent/routes.mjs";
 
 const { Pool } = pg;
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
@@ -8024,6 +8025,17 @@ async function getMessagesPayload(actor, requestedConversationId = 0, { markRead
     })),
   };
 }
+
+app.use("/api/parent", parentRouter({ query: dbQuery, secure: isProduction }));
+
+app.get("/parent", (_request, response) => {
+  response.set("Cache-Control", "no-store, max-age=0");
+  response.sendFile(path.join(rootDir, "parent", "index.html"));
+});
+app.get("/parent.js", (_request, response) => {
+  response.set("Cache-Control", "no-store, max-age=0");
+  response.sendFile(path.join(rootDir, "parent", "page.js"));
+});
 
 app.use("/api", (_request, response) => {
   response.status(404).json({ ok: false, error: "API route not found", message: "API route not found" });

@@ -113,6 +113,14 @@ CREATE TABLE IF NOT EXISTS parents (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS parent_accounts (
+  parent_id INTEGER PRIMARY KEY REFERENCES parents(id) ON DELETE CASCADE,
+  login TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  session_digest TEXT UNIQUE,
+  session_expires_at TIMESTAMPTZ
+);
+
 CREATE TABLE IF NOT EXISTS student_parents (
   student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
   parent_id INTEGER NOT NULL REFERENCES parents(id) ON DELETE CASCADE,
