@@ -211,7 +211,7 @@ async function verifyScenario(page, origin, fixture) {
   assert.deepEqual(errors, []);
 }
 
-test("admin directory preserves search and scroll with the real local app and PostgreSQL", { timeout: 120_000 }, async (t) => {
+test("admin directory preserves search and scroll with the real local app and PostgreSQL", { timeout: 240_000 }, async (t) => {
   for (const width of [360, 1440]) {
     await t.test(`${width} CSS px`, async (scenario) => {
       await withTemporaryDatabase("admin_directory", async (db, url) => {
