@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Кабинет родителя · Yaroslav Tutor Academy</title>
+<style>
+:root{color-scheme:light;--bg:#f7f6f2;--paper:#fffdf8;--soft:#eef8f6;--ink:#202a2d;--muted:#526563;--line:#ddd9cf;--control:#6d8179;--brand:#145c59;--dark:#0f4745;--error:#942d24;--shadow:0 14px 40px #202a2d0f;font:100%/1.5 system-ui,sans-serif}
+*,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);overflow-wrap:anywhere}
+header{background:var(--paper);border-bottom:1px solid var(--line)}
+.bar{width:min(100% - 2rem,72rem);margin:auto;min-height:4rem;display:flex;align-items:center;justify-content:space-between;gap:.65rem 1rem;flex-wrap:wrap;padding:.55rem 0}
+.brand{font-size:.98rem;font-weight:780;color:var(--dark);display:flex;align-items:center;gap:.6rem}
+.mark{display:grid;place-items:center;flex:none;width:2rem;height:2rem;border-radius:.5rem;background:var(--brand);color:white;font-size:.85rem;letter-spacing:-.03em}
+main{width:min(100% - 2rem,54rem);margin:clamp(1.25rem,5vw,4rem) auto}
+h1,h2,p{margin:0}
+h1{font-size:clamp(1.75rem,4vw,2.65rem);line-height:1.12;letter-spacing:-.04em}
+h2{font-size:1.25rem;line-height:1.3}
+.subtitle{margin-top:.65rem;color:var(--muted);max-width:48ch}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:.5rem;box-shadow:var(--shadow);padding:clamp(1rem,3vw,2rem)}
+.start{display:grid;grid-template-columns:1fr minmax(0,1.02fr);gap:clamp(1rem,4vw,3rem);align-items:start}
+form,.content{display:grid;gap:1rem}
+label{display:grid;gap:.3rem;font-weight:680;min-width:0}
+input,select,button{font:inherit;min-height:2.75rem;border-radius:.5rem;max-width:100%}
+input,select{width:100%;border:1px solid var(--control);background:var(--paper);color:var(--ink);padding:.6rem .65rem}
+button{border:1px solid var(--control);padding:.55rem .85rem;color:var(--dark);background:var(--paper);font-weight:680;cursor:pointer}
+button:hover{background:var(--soft)}
+button.primary{background:var(--brand);color:white;border-color:var(--brand)}
+button.primary:hover{background:var(--dark)}
+:focus-visible{outline:3px solid var(--brand);outline-offset:3px}
+.row{display:flex;flex-wrap:wrap;gap:.65rem;align-items:center}
+.section-title{display:grid;gap:.4rem}.section-title h1{width:fit-content}
+.section-title p,.hint{color:var(--muted);font-size:.95rem}
+.account{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:1rem;margin-top:1.5rem;align-items:start}
+.context{display:grid;gap:.85rem}
+.context strong{font-size:1.09rem;line-height:1.35}
+.status{background:var(--soft);border:1px solid #c9ded8;border-radius:.5rem;padding:1rem;display:grid;gap:.65rem}
+.status button{justify-self:start}
+#action:empty{display:none}
+.status.announcement{position:absolute;width:1px;height:1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.status.problem{background:#fff5ee;border-color:#debcae}
+.status.problem strong{color:var(--error)}
+.error{color:var(--error);font-weight:680}
+details{margin-top:1.2rem;padding:.65rem 1rem;border:1px solid var(--line);border-radius:.5rem;background:var(--paper)}
+summary{cursor:pointer;min-height:2.75rem;padding:.55rem 0;color:var(--dark);font-weight:680}
+.demo{display:grid;gap:.65rem;padding:0 0 .4rem}
+dialog{max-width:min(100% - 2rem,27rem);border:1px solid var(--control);border-radius:.5rem;background:var(--paper);color:var(--ink);padding:1.25rem}
+.help-email{display:inline-flex;align-items:center;min-height:2.75rem;padding:.45rem 0;color:var(--dark);font-weight:680;overflow-wrap:anywhere;max-width:100%}
+#help form{justify-items:start}
+dialog::backdrop{background:#202a2d70}
+@media(max-width:46rem){.start,.account{grid-template-columns:1fr}.start{gap:1.3rem}.bar,main{width:calc(100% - 1.5rem)}.account{margin-top:1rem}}
+</style>
+</head>
+<body>
+<header><div class="bar"><span class="brand"><span class="mark" aria-hidden="true">YA</span>Yaroslav Tutor Academy</span><button id="logout" type="button" hidden>Выйти</button></div></header>
+<main>
+<section id="entry" class="start">
+<div><h1>Кабинет родителя</h1><p class="subtitle">Войдите под своей учётной записью, чтобы открыть профиль ребёнка.</p></div>
+<form id="signin" class="panel" method="post" action="/api/parent/session">
+<h2>Вход для родителей</h2>
+<label>Логин<input id="login" name="login" autocomplete="username" maxlength="200" required></label>
+<label>Пароль<input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required></label>
+<p id="login-error" class="error" role="alert" hidden>Проверьте логин и пароль.</p>
+<div class="row"><button class="primary" type="submit">Войти</button></div>
+</form>
+</section>
+<section id="family" hidden>
+<div class="section-title"><h1 id="family-title" tabindex="-1">Кабинет родителя</h1><p>Здесь показан профиль ребёнка, связанный с вашей учётной записью.</p></div>
+<div class="account">
+<section class="panel context" aria-labelledby="context-heading">
+<h2 id="context-heading">Профиль ребёнка</h2>
+<label id="select-label" hidden>Выберите ребёнка<select id="child"></select></label>
+<p id="current" aria-live="polite"></p>
+</section>
+<section class="panel content" aria-labelledby="courses-title">
+<h2 id="courses-title" tabindex="-1">Курсы</h2>
+<div id="feedback" class="status" role="status" hidden></div>
+<div id="action"></div>
+<div id="profile" class="content" hidden></div>
+</section>
+</div>
+</section>
+<dialog id="help" aria-labelledby="help-title" aria-describedby="help-purpose">
+<div class="content">
+<h2 id="help-title">Написать администратору</h2>
+<p id="help-purpose">Попросите проверить связь вашей учётной записи с ребёнком. После подтверждения снова откройте кабинет.</p>
+<a class="help-email" href="/#support" autofocus>Открыть форму поддержки</a>
+<form method="dialog"><button>Закрыть</button></form>
+</div>
+</dialog>
+</main>
+<script type="module" src="/parent.js"></script>
+</body>
+</html>

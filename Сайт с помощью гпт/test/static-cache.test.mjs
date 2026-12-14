@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
@@ -58,6 +58,7 @@ test("public JS and CSS revalidate across repeats, deployments and rollbacks", {
   const directory = await mkdtemp(path.join(appDir, ".static-cache-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await copyFile(path.join(appDir, "server.mjs"), path.join(directory, "server.mjs"));
+  await cp(path.join(appDir, "parent"), path.join(directory, "parent"), { recursive: true });
   await writeFile(path.join(directory, "index.html"), "<!doctype html><title>Fixture</title>");
   const firstEtags = [];
   const deployedEtags = [];
