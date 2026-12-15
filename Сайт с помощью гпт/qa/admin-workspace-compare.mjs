@@ -36,7 +36,7 @@ async function prepareApp(directory, sha, archives) {
     "--exclude=*/.env", "--exclude=*/node_modules"];
   if (!archives) {
     const archive = execFileSync("git", ["archive", "--format=tar", sha, appName],
-      { cwd: appDir, maxBuffer: 64 * 1024 * 1024 });
+      { cwd: resolve(appDir, ".."), maxBuffer: 64 * 1024 * 1024 });
     execFileSync("tar", [...extract, "--strip-components=1", appName], { input: archive });
   } else {
     const archive = join(resolve(archives), `${sha}.tar.gz`);
