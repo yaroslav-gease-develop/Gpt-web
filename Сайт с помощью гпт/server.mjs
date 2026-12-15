@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import express from "express";
 import pg from "pg";
+import { getHomeworkReviewMetrics, parseReviewMetricsFilters } from "./homework-review-metrics.mjs";
 
 const { Pool } = pg;
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
@@ -3925,6 +3926,24 @@ app.get(
   asyncRoute(async (request, response) => {
     const staff = await getStaffByToken(request);
     response.json(await buildStaffWorkspace(staff));
+  }),
+);
+
+app.get(
+  "/api/staff/homework-review-metrics",
+  asyncRoute(async (request, response) => {
+    const staff = await getStaffByToken(request);
+    const isAdmin = staff.role === "Admin" && staff.adminId;
+    const curatorId = staff.role === "Curator" ? staff.curatorId : null;
+    if (!isAdmin && !curatorId) {
+      throw createHttpError(403, "Статистика проверки ДЗ доступна администратору и куратору.");
+    }
+    const filters = parseReviewMetricsFilters(request.query);
+    if (!filters) {
+      throw createHttpError(400, "Задайте интервал UTC до 90 дней и корректные ID преподавателя и курса.");
+    }
+    response.set("Cache-Control", "no-store");
+    response.json(await getHomeworkReviewMetrics(dbQuery, filters, curatorId));
   }),
 );
 
