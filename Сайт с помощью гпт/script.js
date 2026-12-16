@@ -11874,6 +11874,10 @@ async function submitSupportRequest(event) {
   }
 
   const submitButton = supportForm.querySelector("button[type='submit']");
+  if (submitButton?.disabled) {
+    return;
+  }
+
   const payload = Object.fromEntries(new FormData(supportForm).entries());
 
   if (!String(payload.message || "").trim()) {
@@ -11898,14 +11902,18 @@ async function submitSupportRequest(event) {
     });
     const result = await response.json().catch(() => ({}));
 
-    if (!response.ok) {
-      throw new Error(result.message || result.error || "Не удалось отправить обращение");
+    const supportId = result?.supportId ?? result?.supportRequestId;
+    if (!response.ok || result?.ok === false || !/^[1-9]\d*$/.test(String(supportId))) {
+      throw new Error("Support submission was not confirmed");
     }
 
     supportForm.reset();
-    setSupportStatus(`Обращение №${result.supportId || result.supportRequestId} отправлено.`, "success");
-  } catch (error) {
-    setSupportStatus(error.message || "Обращение не отправлено. Проверьте сервер.", "error");
+    setSupportStatus(`Обращение №${supportId} отправлено.`, "success");
+  } catch {
+    setSupportStatus(
+      "Не удалось подтвердить отправку. Текст остался в форме. Если хотите закрыть страницу, сначала скопируйте его.",
+      "error",
+    );
   } finally {
     if (submitButton) {
       submitButton.disabled = false;
