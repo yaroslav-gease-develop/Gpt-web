@@ -9,7 +9,7 @@
       content="Yaroslav Tutor Academy: личный кабинет для курсов, уроков, домашних заданий, конспектов и трансляций."
     />
     <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
-    <link rel="stylesheet" href="styles.css?v=yar-157" />
+    <link rel="stylesheet" href="styles.css?v=yar-495" />
   </head>
   <body>
     <svg class="icon-sprite" aria-hidden="true" focusable="false">
@@ -828,7 +828,7 @@
               </section>
 
               <section class="panel support-form-panel">
-                <h2>Обращение</h2>
+                <h2 id="support-request-heading" tabindex="-1">Обращение</h2>
                 <form class="support-form" id="support-form">
                   <label>
                     Тема
@@ -869,7 +869,7 @@
                 </div>
                 <div class="compact-event">
                   <span><svg class="green"><use href="#icon-message" /></svg>Как написать куратору?</span>
-                  <strong>Откройте курс и нажмите “Написать куратору” в правом блоке курса.</strong>
+                  <strong>Войдите в аккаунт ученика и откройте нужный курс в разделе «Учёба». Если вы зачислены на курс и вам назначен куратор, нажмите «Написать куратору». Если вы ещё не зачислены или куратор пока не назначен, откройте <a class="curator-support-link" href="#support-request-heading">Поддержку</a> и укажите название курса в обращении.</strong>
                 </div>
                 <div class="compact-event">
                   <span><svg class="blue"><use href="#icon-broadcast" /></svg>Где трансляции?</span>
@@ -1233,11 +1233,16 @@
 
               <section class="panel curator-panel">
                 <h2>Куратор</h2>
-                <div class="curator-person">
+                <div class="curator-person" hidden>
                   <span class="avatar avatar--curator" aria-hidden="true"></span>
                   <strong id="detail-curator-name">Куратор курса</strong>
                 </div>
-                <button type="button" id="detail-curator-message"><svg><use href="#icon-message" /></svg>Написать куратору</button>
+                <p id="detail-curator-help"></p>
+                <div class="curator-help-actions">
+                  <button type="button" id="detail-curator-sign-in" hidden>Войти</button>
+                  <a class="curator-support-link" id="detail-curator-support" href="#support-request-heading" hidden>Поддержка</a>
+                </div>
+                <button type="button" id="detail-curator-message" hidden><svg><use href="#icon-message" /></svg>Написать куратору</button>
               </section>
 
               <section class="panel compact-events">
@@ -1276,7 +1281,7 @@
       </section>
     </div>
 
-    <script src="script.js?v=yar-483"></script>
+    <script src="script.js?v=yar-495"></script>
   </body>
 </html>
 

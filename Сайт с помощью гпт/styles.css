@@ -24546,3 +24546,23 @@ body:has(.admin-add-details[open]) .admin-directory::after {
 #homework-list .resource-card__actions svg {
   flex: none;
 }
+
+.curator-help-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.curator-panel .curator-support-link {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  width: fit-content;
+}
+
+.support-page .curator-support-link,
+.curator-panel .curator-support-link {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}

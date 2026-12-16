@@ -1272,9 +1272,12 @@ function openLibrary() {
   loadNotesLibrary();
 }
 
-function openSupport() {
-  showPage("support", "#support");
+function openSupport({ focusRequest = false } = {}) {
+  showPage("support", "#support", { focusRequest });
   setActiveNav("support");
+  if (focusRequest) {
+    document.querySelector("#support-request-heading").focus();
+  }
 }
 
 function openMessages() {
@@ -2023,20 +2026,27 @@ function updateCourseCuratorPanel(courseAccess = currentCourseAccess) {
   const curator = getCurrentCourseCurator();
   const hasCourseAccess = Boolean(currentCourseAccess?.isOwned ?? accountCourse?.isOwned);
 
-  if (detailCuratorName) {
-    detailCuratorName.textContent = curator.curatorName || "Куратор курса";
-  }
+  const isGuest = !hasAuthenticatedAccount();
+  const canChat = !isGuest && hasCourseAccess && Boolean(curator.curatorId);
+  const help = document.querySelector("#detail-curator-help");
 
-  if (detailCuratorButton) {
-    detailCuratorButton.disabled = !curator.curatorId || !hasCourseAccess;
-    detailCuratorButton.innerHTML = `<svg><use href="#icon-message" /></svg>${
-      hasCourseAccess ? "Написать куратору" : "Чат после покупки"
-    }`;
-    detailCuratorButton.title = !hasCourseAccess
-      ? "Чтобы написать куратору, сначала купите этот курс."
-      : curator.curatorId
-        ? "Открыть чат с куратором курса"
-        : "Куратор курса пока не указан в базе";
+  detailCuratorName.textContent = curator.curatorName;
+  detailCuratorName.closest(".curator-person").hidden = !canChat;
+  detailCuratorButton.hidden = !canChat;
+  detailCuratorButton.disabled = !canChat;
+
+  help.hidden = canChat;
+  document.querySelector("#detail-curator-sign-in").hidden = !isGuest;
+  document.querySelector("#detail-curator-support").hidden = canChat;
+
+  if (isGuest) {
+    help.textContent = "Чтобы написать куратору, войдите в аккаунт ученика. Чат доступен после зачисления на курс и назначения куратора";
+  } else if (!hasCourseAccess) {
+    help.textContent = "Чат откроется после зачисления на курс и назначения куратора";
+  } else if (!canChat) {
+    help.textContent = "Куратор пока не назначен. Если у вас есть вопрос по курсу, напишите в поддержку";
+  } else {
+    help.textContent = "";
   }
 }
 
@@ -11718,10 +11728,11 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
   detailNextStream.textContent = "загрузка";
   const routeHash = `#course-${courseKey}`;
   const previousEntry = history.state?.tutorRoute;
+  const restoreCuratorSupport = restoringRoute && previousEntry?.hash === routeHash && previousEntry.restoreCuratorSupport;
   const savedScroll = restoringRoute && previousEntry?.hash === routeHash
     ? getRouteScrollPosition(previousEntry.id)
     : 0;
-  showPage("course", routeHash, { courseView: viewName, openPreview });
+  showPage("course", routeHash, { courseView: viewName, openPreview, restoreCuratorSupport });
   if (focusHeading && !restoringRoute) coursePage.focus({ preventScroll: true });
   const initialScroll = window.scrollY;
   setActiveStudyNav();
@@ -11818,6 +11829,10 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
   }
   if (savedScroll > initialScroll && window.scrollY === initialScroll) {
     window.scrollTo({ top: savedScroll, behavior: "instant" });
+  }
+  if (restoreCuratorSupport && document.activeElement === coursePage) {
+    const supportLink = document.querySelector("#detail-curator-support");
+    if (!supportLink.hidden) supportLink.focus();
   }
   loadStreams(courseKey);
 }
@@ -12042,10 +12057,24 @@ courseActionButtons.forEach((button) => {
   });
 });
 
-courseSignIn.addEventListener("click", () => {
+function openCourseStudentSignIn() {
   openAccount({ returnCourseKey: currentCourseKey });
   setAuthMode("student");
   loginForm?.querySelector("input")?.focus({ preventScroll: true });
+}
+
+courseSignIn.addEventListener("click", openCourseStudentSignIn);
+document.querySelector("#detail-curator-sign-in").addEventListener("click", openCourseStudentSignIn);
+
+document.querySelectorAll(".curator-support-link").forEach((link) => {
+  link.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (link.id === "detail-curator-support") {
+      updateRouteDetails({ restoreCuratorSupport: true });
+    }
+    openSupport({ focusRequest: true });
+  });
 });
 
 returnToCourse.addEventListener("click", () => {
@@ -13125,8 +13154,11 @@ function restoreRoute() {
         case "#library":
           openLibrary();
           break;
+        case "#support-request-heading":
+          openSupport({ focusRequest: true });
+          break;
         case "#support":
-          openSupport();
+          openSupport({ focusRequest: saved?.hash === hash && saved.focusRequest });
           break;
         case "#messages":
           openMessages();
