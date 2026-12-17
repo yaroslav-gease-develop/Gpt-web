@@ -520,6 +520,7 @@ const messageEmojiToggle = document.querySelector("[data-message-emoji-toggle]")
 let currentCourseKey = "math";
 let currentCourseView = "lessons";
 let currentCourseAccess = null;
+let courseCuratorLoadFailed = false;
 let currentLessons = [];
 let courseLoadId = 0;
 let libraryLoaded = false;
@@ -1272,9 +1273,12 @@ function openLibrary() {
   loadNotesLibrary();
 }
 
-function openSupport() {
-  showPage("support", "#support");
+function openSupport({ focusRequest = false } = {}) {
+  showPage("support", "#support", { focusRequest });
   setActiveNav("support");
+  if (focusRequest) {
+    document.querySelector("#support-request-heading").focus();
+  }
 }
 
 function openMessages() {
@@ -2005,38 +2009,41 @@ function renderAccountAchievementsEmpty(message) {
 }
 
 function getCurrentCourseCurator() {
-  const accountCourse = getAccountCourse(currentCourseKey);
-  const source = currentCourseAccess || accountCourse || {};
-
   return {
-    curatorId: source.curatorId ?? accountCourse?.curatorId ?? "",
-    curatorName: source.curatorName || accountCourse?.curatorName || "Куратор курса",
+    curatorId: currentCourseAccess?.curatorId ?? "",
+    curatorName: currentCourseAccess?.curatorName || "Куратор курса",
   };
 }
 
-function updateCourseCuratorPanel(courseAccess = currentCourseAccess) {
-  if (courseAccess) {
-    currentCourseAccess = courseAccess;
-  }
-
-  const accountCourse = getAccountCourse(currentCourseKey);
+function updateCourseCuratorPanel() {
   const curator = getCurrentCourseCurator();
-  const hasCourseAccess = Boolean(currentCourseAccess?.isOwned ?? accountCourse?.isOwned);
+  const hasCourseAccess = Boolean(currentCourseAccess?.isOwned);
 
-  if (detailCuratorName) {
-    detailCuratorName.textContent = curator.curatorName || "Куратор курса";
-  }
+  const isGuest = !hasAuthenticatedAccount();
+  const canChat = !isGuest && hasCourseAccess && Boolean(curator.curatorId);
+  const help = document.querySelector("#detail-curator-help");
 
-  if (detailCuratorButton) {
-    detailCuratorButton.disabled = !curator.curatorId || !hasCourseAccess;
-    detailCuratorButton.innerHTML = `<svg><use href="#icon-message" /></svg>${
-      hasCourseAccess ? "Написать куратору" : "Чат после покупки"
-    }`;
-    detailCuratorButton.title = !hasCourseAccess
-      ? "Чтобы написать куратору, сначала купите этот курс."
-      : curator.curatorId
-        ? "Открыть чат с куратором курса"
-        : "Куратор курса пока не указан в базе";
+  detailCuratorName.textContent = canChat ? curator.curatorName : "";
+  detailCuratorName.closest(".curator-person").hidden = !canChat;
+  detailCuratorButton.hidden = !canChat;
+  detailCuratorButton.disabled = !canChat;
+
+  help.hidden = canChat;
+  document.querySelector("#detail-curator-sign-in").hidden = !currentCourseAccess || !isGuest;
+  document.querySelector("#detail-curator-support").hidden = canChat;
+
+  if (!currentCourseAccess) {
+    help.textContent = courseCuratorLoadFailed
+      ? "Не удалось проверить доступ к куратору. Если нужна помощь, напишите в поддержку."
+      : "Проверяем доступ к куратору…";
+  } else if (isGuest) {
+    help.textContent = "Чтобы написать куратору, войдите в аккаунт ученика. Чат доступен после зачисления на курс и назначения куратора.";
+  } else if (!hasCourseAccess) {
+    help.textContent = "Чат откроется после зачисления на курс и назначения куратора.";
+  } else if (!canChat) {
+    help.textContent = "Куратор пока не назначен. Если у вас есть вопрос по курсу, напишите в поддержку.";
+  } else {
+    help.textContent = "";
   }
 }
 
@@ -8837,9 +8844,8 @@ async function startStudentFriendChat(friendId) {
 
 async function startCurrentCourseCuratorChat() {
   const curator = getCurrentCourseCurator();
-  const accountCourse = getAccountCourse(currentCourseKey);
 
-  if (!currentCourseAccess?.isOwned && !accountCourse?.isOwned) {
+  if (!currentCourseAccess?.isOwned) {
     if (!hasAuthenticatedAccount()) {
       openAccount();
     }
@@ -8862,7 +8868,9 @@ async function startCurrentCourseCuratorChat() {
     detailCuratorButton.disabled = true;
   }
 
-  const isCurrent = captureMessageSelection();
+  const loadId = courseLoadId;
+  const isMessageSelectionCurrent = captureMessageSelection();
+  const isCurrent = () => loadId === courseLoadId && isMessageSelectionCurrent();
 
   try {
     const response = await apiFetch("/api/messages/start", {
@@ -8897,7 +8905,9 @@ async function startCurrentCourseCuratorChat() {
     }
     setAuthStatus(error.message || "Не удалось открыть чат с куратором.", "error");
   } finally {
-    updateCourseCuratorPanel();
+    if (loadId === courseLoadId) {
+      updateCourseCuratorPanel();
+    }
   }
 }
 
@@ -10994,7 +11004,7 @@ function renderCourseNotes(lessons) {
 function renderCourseData(lessons, courseAccess = null) {
   if (courseAccess) {
     currentCourseAccess = courseAccess;
-    updateCourseCuratorPanel(courseAccess);
+    updateCourseCuratorPanel();
   }
 
   const visibleLessons = applyLessonAccessRules(lessons, courseAccess);
@@ -11707,6 +11717,8 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
   courseKey = normalizeCourseKey(courseKey);
   currentCourseKey = courseKey;
   currentCourseAccess = null;
+  courseCuratorLoadFailed = false;
+  updateCourseCuratorPanel();
   latestCourseStreams = [];
 
   const isGuest = !hasAuthenticatedAccount();
@@ -11718,10 +11730,11 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
   detailNextStream.textContent = "загрузка";
   const routeHash = `#course-${courseKey}`;
   const previousEntry = history.state?.tutorRoute;
+  const restoreCuratorSupport = restoringRoute && previousEntry?.hash === routeHash && previousEntry.restoreCuratorSupport;
   const savedScroll = restoringRoute && previousEntry?.hash === routeHash
     ? getRouteScrollPosition(previousEntry.id)
     : 0;
-  showPage("course", routeHash, { courseView: viewName, openPreview });
+  showPage("course", routeHash, { courseView: viewName, openPreview, restoreCuratorSupport });
   if (focusHeading && !restoringRoute) coursePage.focus({ preventScroll: true });
   const initialScroll = window.scrollY;
   setActiveStudyNav();
@@ -11732,6 +11745,8 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
     result = await loadLessonsFromApi(courseKey);
   } catch (error) {
     if (isCourseLoadCurrent(loadId, authToken)) {
+      courseCuratorLoadFailed = true;
+      updateCourseCuratorPanel();
       if (openPreview) {
         setCourseLoadStatus("Пробный урок не загрузился.");
         const retry = document.createElement("button");
@@ -11758,6 +11773,8 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
       showRouteNotice("Курс по этой ссылке недоступен. Открыта главная страница.");
       return;
     }
+    courseCuratorLoadFailed = true;
+    updateCourseCuratorPanel();
     setCourseLoadStatus("Этот курс недоступен.");
     return;
   }
@@ -11818,6 +11835,10 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
   }
   if (savedScroll > initialScroll && window.scrollY === initialScroll) {
     window.scrollTo({ top: savedScroll, behavior: "instant" });
+  }
+  if (restoreCuratorSupport && document.activeElement === coursePage) {
+    const supportLink = document.querySelector("#detail-curator-support");
+    if (!supportLink.hidden) supportLink.focus();
   }
   loadStreams(courseKey);
 }
@@ -12042,10 +12063,24 @@ courseActionButtons.forEach((button) => {
   });
 });
 
-courseSignIn.addEventListener("click", () => {
+function openCourseStudentSignIn() {
   openAccount({ returnCourseKey: currentCourseKey });
   setAuthMode("student");
   loginForm?.querySelector("input")?.focus({ preventScroll: true });
+}
+
+courseSignIn.addEventListener("click", openCourseStudentSignIn);
+document.querySelector("#detail-curator-sign-in").addEventListener("click", openCourseStudentSignIn);
+
+document.querySelectorAll(".curator-support-link").forEach((link) => {
+  link.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (link.id === "detail-curator-support") {
+      updateRouteDetails({ restoreCuratorSupport: true });
+    }
+    openSupport({ focusRequest: true });
+  });
 });
 
 returnToCourse.addEventListener("click", () => {
@@ -13125,8 +13160,11 @@ function restoreRoute() {
         case "#library":
           openLibrary();
           break;
+        case "#support-request-heading":
+          openSupport({ focusRequest: true });
+          break;
         case "#support":
-          openSupport();
+          openSupport({ focusRequest: saved?.hash === hash && saved.focusRequest });
           break;
         case "#messages":
           openMessages();
