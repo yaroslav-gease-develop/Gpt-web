@@ -1217,8 +1217,8 @@
               <section class="resource-list is-hidden" id="course-stream-list" data-course-panel="streams" aria-label="Трансляции курса" aria-live="polite"></section>
             </div>
 
-            <aside class="right-column detail-aside" data-course-content>
-              <section class="panel course-progress-panel">
+            <aside class="right-column detail-aside">
+              <section class="panel course-progress-panel" data-course-content>
                 <h2>Курс</h2>
                 <div class="donut-row">
                   <div class="donut" style="--value: 0">
@@ -1245,7 +1245,7 @@
                 <button type="button" id="detail-curator-message" hidden><svg><use href="#icon-message" /></svg>Написать куратору</button>
               </section>
 
-              <section class="panel compact-events">
+              <section class="panel compact-events" data-course-content>
                 <h2>Ближайшее</h2>
                 <div class="compact-event">
                   <span><svg class="violet"><use href="#icon-broadcast" /></svg>Трансляция</span>
@@ -1257,7 +1257,7 @@
                 </div>
               </section>
 
-              <section class="panel earned-panel">
+              <section class="panel earned-panel" data-course-content>
                 <h2>Баллы</h2>
                 <strong id="detail-points-earned"><svg><use href="#icon-star" /></svg>240</strong>
                 <span>Всего баллов за курс</span>
