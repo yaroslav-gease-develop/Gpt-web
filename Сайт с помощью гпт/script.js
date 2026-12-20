@@ -1103,6 +1103,51 @@ let activeRoute = null;
 let restoringRoute = false;
 let routeEntryNumber = 0;
 const routeScrollPositions = new Map();
+const trialRouteFocus = new Map();
+const trialMaterialButtons = "[data-preview-lesson] .lesson-actions";
+const trialRecordButton = `${trialMaterialButtons} [data-video-url]`;
+const trialNotesButton = `${trialMaterialButtons} [data-material-url]`;
+
+function revealTrialFocus(target) {
+  const rect = target.getBoundingClientRect();
+  const topbar = document.querySelector(".topbar");
+  const sidebar = document.querySelector(".sidebar");
+  const top = getComputedStyle(topbar).position === "sticky"
+    ? Math.max(0, topbar.getBoundingClientRect().bottom)
+    : 0;
+  const bottom = getComputedStyle(sidebar).position === "fixed"
+    ? sidebar.getBoundingClientRect().top
+    : document.documentElement.clientHeight;
+  // Leave room for the 3px outline and its 3px offset.
+  const inset = 8;
+  if (rect.top < top + inset) {
+    window.scrollBy({ top: rect.top - top - inset, behavior: "instant" });
+  } else if (rect.bottom > bottom - inset) {
+    window.scrollBy({ top: rect.bottom - bottom + inset, behavior: "instant" });
+  }
+}
+
+function focusTrialTarget(target) {
+  if (!target?.getClientRects().length) return;
+  target.focus({ preventScroll: true });
+  revealTrialFocus(target);
+}
+
+document.addEventListener("focusin", ({ target }) => {
+  if (!activeRoute || !target.matches(":focus-visible")) return;
+
+  if (target.matches(".home-page [data-choose-trial], #course-grid [data-course-action='lessons']") &&
+      (activeRoute.hash === "#home" || activeRoute.chooseTrial)) {
+    trialRouteFocus.set(activeRoute.id, target);
+  } else if (activeRoute.openPreview && !hasAuthenticatedAccount() &&
+      target.matches(`${trialRecordButton}, ${trialNotesButton}`)) {
+    // The lesson list is rebuilt on return, so keep the action rather than its old node.
+    trialRouteFocus.set(activeRoute.id, target.matches(trialRecordButton) ? trialRecordButton : trialNotesButton);
+  } else {
+    return;
+  }
+  revealTrialFocus(target);
+});
 
 function saveRouteScrollPosition(entryId) {
   const position = window.scrollY;
@@ -1258,6 +1303,7 @@ function renderLoadingCards(message = "Загружаем данные...", coun
 function openHome(options) {
   showPage("home", "#home", options);
   setActiveNav("home");
+  if (restoringRoute) focusTrialTarget(trialRouteFocus.get(activeRoute.id));
   renderVisibleGlobalStreams();
   loadStreams();
 }
@@ -11660,9 +11706,14 @@ function openStudy(tabName = "owned", { chooseTrial = false, focusHeading = fals
     ? "Выберите курс и нажмите «Открыть пробный урок». Первый опубликованный урок бесплатный."
     : "Курсы, уроки, домашки, конспекты и трансляции";
   showPage("study", "#study", { studyTab: tabName, chooseTrial });
-  if (chooseTrial || focusHeading) studyTitle.focus({ preventScroll: true });
   setActiveStudyNav();
   setStudyTab(tabName);
+  if (chooseTrial) {
+    const previousFocus = restoringRoute ? trialRouteFocus.get(activeRoute.id) : null;
+    focusTrialTarget(previousFocus?.getClientRects().length ? previousFocus : studyTitle);
+  } else if (focusHeading) {
+    studyTitle.focus({ preventScroll: true });
+  }
   renderVisibleGlobalStreams();
   loadStreams();
 }
@@ -11735,7 +11786,18 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
     ? getRouteScrollPosition(previousEntry.id)
     : 0;
   showPage("course", routeHash, { courseView: viewName, openPreview, restoreCuratorSupport });
-  if (focusHeading && !restoringRoute) coursePage.focus({ preventScroll: true });
+  const trialFocus = isGuest && openPreview && (focusHeading || restoringRoute);
+  const restoreTrialFocus = trialFocus && restoringRoute;
+  const routeId = activeRoute.id;
+  const focusWhileLoading = trialFocus && !restoringRoute ? courseLoadStatus : coursePage;
+  if (focusHeading && !restoringRoute) {
+    if (trialFocus) {
+      courseLoadStatus.tabIndex = -1;
+      focusTrialTarget(courseLoadStatus);
+    } else {
+      coursePage.focus({ preventScroll: true });
+    }
+  }
   const initialScroll = window.scrollY;
   setActiveStudyNav();
   setCourseView(viewName);
@@ -11828,13 +11890,18 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
     points.textContent = "0";
   }
 
+  const shouldMoveTrialFocus = trialFocus && activeRoute.id === routeId &&
+    document.activeElement === focusWhileLoading && window.scrollY === initialScroll;
   setCourseLoadStatus("");
-  if (focusHeading && document.activeElement === coursePage) {
-    const trialTitle = currentCourseView === "lessons" ? lessonList.querySelector("h3[tabindex='-1']") : null;
-    (trialTitle || detailTitle).focus({ preventScroll: true });
-  }
   if (savedScroll > initialScroll && window.scrollY === initialScroll) {
     window.scrollTo({ top: savedScroll, behavior: "instant" });
+  }
+  const trialTitle = currentCourseView === "lessons" ? lessonList.querySelector("h3[tabindex='-1']") : null;
+  if (shouldMoveTrialFocus) {
+    const action = restoreTrialFocus && trialRouteFocus.get(routeId);
+    focusTrialTarget((action && lessonList.querySelector(action)) || trialTitle || detailTitle);
+  } else if (!trialFocus && focusHeading && document.activeElement === coursePage) {
+    (trialTitle || detailTitle).focus({ preventScroll: true });
   }
   if (restoreCuratorSupport && document.activeElement === coursePage) {
     const supportLink = document.querySelector("#detail-curator-support");
