@@ -7747,12 +7747,17 @@ async function submitStaffLogin(event) {
 }
 
 function expireStaffSession() {
+  const role = getStaffProfile().role;
   clearStoredStaff();
-  updateStaffSessionUi(null);
-  if (isStaffMode()) {
-    exitStaffMode();
-  }
+  exitStaffMode();
+  setAuthMode("staff");
   setStaffAuthStatus("Сессия команды истекла. Войдите заново.", "error");
+
+  const roleField = staffLoginForm?.elements.namedItem("role");
+  if (roleField instanceof HTMLSelectElement) {
+    roleField.value = role;
+    roleField.focus();
+  }
 }
 
 async function loadStaffMe() {
