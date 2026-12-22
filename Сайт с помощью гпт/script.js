@@ -1105,11 +1105,13 @@ let restoringRoute = false;
 let routeEntryNumber = 0;
 const routeScrollPositions = new Map();
 const trialRouteFocus = new Map();
+const ownedCourseRouteFocus = new Map();
+const lessonFocusActions = ["data-video-url", "data-material-url", "data-homework-lesson-id"];
 const trialMaterialButtons = "[data-preview-lesson] .lesson-actions";
 const trialRecordButton = `${trialMaterialButtons} [data-video-url]`;
 const trialNotesButton = `${trialMaterialButtons} [data-material-url]`;
 
-function revealTrialFocus(target) {
+function revealRouteFocus(target) {
   const rect = target.getBoundingClientRect();
   const topbar = document.querySelector(".topbar");
   const sidebar = document.querySelector(".sidebar");
@@ -1128,10 +1130,10 @@ function revealTrialFocus(target) {
   }
 }
 
-function focusTrialTarget(target) {
+function focusRouteTarget(target) {
   if (!target?.getClientRects().length) return;
   target.focus({ preventScroll: true });
-  revealTrialFocus(target);
+  revealRouteFocus(target);
 }
 
 document.addEventListener("focusin", ({ target }) => {
@@ -1144,10 +1146,15 @@ document.addEventListener("focusin", ({ target }) => {
       target.matches(`${trialRecordButton}, ${trialNotesButton}`)) {
     // The lesson list is rebuilt on return, so keep the action rather than its old node.
     trialRouteFocus.set(activeRoute.id, target.matches(trialRecordButton) ? trialRecordButton : trialNotesButton);
+  } else if (activeRoute.openPreview && hasAuthenticatedAccount() && lessonList.contains(target)) {
+    const row = target.closest("[data-lesson-key]");
+    const action = lessonFocusActions.find((name) => target.hasAttribute(name));
+    if (row && action) ownedCourseRouteFocus.set(activeRoute.id, { lessonKey: row.dataset.lessonKey, action });
+    return;
   } else {
     return;
   }
-  revealTrialFocus(target);
+  revealRouteFocus(target);
 });
 
 function saveRouteScrollPosition(entryId) {
@@ -1304,7 +1311,7 @@ function renderLoadingCards(message = "Загружаем данные...", coun
 function openHome(options) {
   showPage("home", "#home", options);
   setActiveNav("home");
-  if (restoringRoute) focusTrialTarget(trialRouteFocus.get(activeRoute.id));
+  if (restoringRoute) focusRouteTarget(trialRouteFocus.get(activeRoute.id));
   renderVisibleGlobalStreams();
   loadStreams();
 }
@@ -1350,6 +1357,9 @@ function openAccount({ returnCourseKey = "", ...options } = {}) {
   showPage("account", "#account", { ...options, returnCourseKey });
   setAccountMode("profile");
   setActiveNav("account");
+  if (restoringRoute && returnCourseKey && hasAuthenticatedAccount()) {
+    focusRouteTarget(returnToCourse);
+  }
   loadAccount();
   loadAccountFriends();
 }
@@ -3131,6 +3141,7 @@ async function submitAuthForm(event, endpoint, pendingText, successText) {
         openCourse(currentCourseKey, currentCourseView, {
           openPreview: activeRoute?.openPreview,
           focusHeading: document.activeElement === coursePage,
+          restoreFocusAfterSignIn: activeRoute?.openPreview,
         });
       }
       loadShop();
@@ -10946,7 +10957,7 @@ function renderLessonRow(lesson) {
   const themeKey = getCourseThemeKey();
 
   return `
-    <article class="lesson-row" data-course-theme="${escapeHtml(themeKey)}"${lesson.isPreviewLesson ? " data-preview-lesson" : ""}>
+    <article class="lesson-row" data-lesson-key="${escapeHtml(getLessonKey(lesson))}" data-course-theme="${escapeHtml(themeKey)}"${lesson.isPreviewLesson ? " data-preview-lesson" : ""}>
       <span class="lesson-number ${numberClass}">${escapeHtml(lesson.lessonNumber)}</span>
       <div class="lesson-copy">
         <h3>Урок ${escapeHtml(lesson.lessonNumber)}. ${escapeHtml(lesson.lessonTitle)}</h3>
@@ -11721,7 +11732,7 @@ function openStudy(tabName = "owned", { chooseTrial = false, focusHeading = fals
   setStudyTab(tabName);
   if (chooseTrial) {
     const previousFocus = restoringRoute ? trialRouteFocus.get(activeRoute.id) : null;
-    focusTrialTarget(previousFocus?.getClientRects().length ? previousFocus : studyTitle);
+    focusRouteTarget(previousFocus?.getClientRects().length ? previousFocus : studyTitle);
   } else if (focusHeading) {
     studyTitle.focus({ preventScroll: true });
   }
@@ -11773,7 +11784,14 @@ function isCourseLoadCurrent(loadId, authToken) {
   return loadId === courseLoadId && authToken === getCurrentAuthToken() && isPageVisible("course");
 }
 
-async function openCourse(courseKey, viewName = "lessons", { focusHeading = false, openPreview = false } = {}) {
+async function openCourse(courseKey, viewName = "lessons", {
+  focusHeading = false,
+  openPreview = false,
+  restoreFocusAfterSignIn = false,
+} = {}) {
+  const previousFocus = document.activeElement;
+  const keepLessonFocus = restoreFocusAfterSignIn && (previousFocus === coursePage ||
+    courseLoadStatus.contains(previousFocus) || lessonList.contains(previousFocus));
   const authToken = getCurrentAuthToken();
   const loadId = ++courseLoadId;
   courseKey = normalizeCourseKey(courseKey);
@@ -11799,12 +11817,13 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
   showPage("course", routeHash, { courseView: viewName, openPreview, restoreCuratorSupport });
   const trialFocus = isGuest && openPreview && (focusHeading || restoringRoute);
   const restoreTrialFocus = trialFocus && restoringRoute;
+  const restoreOwnedFocus = restoringRoute && openPreview && !isGuest && !restoreCuratorSupport;
   const routeId = activeRoute.id;
   const focusWhileLoading = trialFocus && !restoringRoute ? courseLoadStatus : coursePage;
-  if (focusHeading && !restoringRoute) {
+  if ((focusHeading && !restoringRoute) || keepLessonFocus) {
     if (trialFocus) {
       courseLoadStatus.tabIndex = -1;
-      focusTrialTarget(courseLoadStatus);
+      focusRouteTarget(courseLoadStatus);
     } else {
       coursePage.focus({ preventScroll: true });
     }
@@ -11862,6 +11881,8 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
   detailIcon.className = `course-illustration course-hero__icon ${appearance.iconClass}`;
   detailIcon.querySelector("use").setAttribute("href", appearance.iconSymbol);
 
+  const shouldMoveOwnedFocus = (keepLessonFocus || restoreOwnedFocus) && activeRoute.id === routeId &&
+    document.activeElement === coursePage && window.scrollY === initialScroll;
   coursePreviewAccess.classList.toggle("is-hidden", Boolean(course?.isOwned));
   courseSignIn.classList.toggle("is-hidden", !isGuest);
   renderCourseData(lessons, course || { isOwned: false });
@@ -11910,7 +11931,16 @@ async function openCourse(courseKey, viewName = "lessons", { focusHeading = fals
   const trialTitle = currentCourseView === "lessons" ? lessonList.querySelector("h3[tabindex='-1']") : null;
   if (shouldMoveTrialFocus) {
     const action = restoreTrialFocus && trialRouteFocus.get(routeId);
-    focusTrialTarget((action && lessonList.querySelector(action)) || trialTitle || detailTitle);
+    focusRouteTarget((action && lessonList.querySelector(action)) || trialTitle || detailTitle);
+  } else if (shouldMoveOwnedFocus) {
+    const savedFocus = restoreOwnedFocus && currentCourseView === "lessons" ? ownedCourseRouteFocus.get(routeId) : null;
+    const row = savedFocus && Array.from(lessonList.children)
+      .find((lesson) => lesson.dataset.lessonKey === savedFocus.lessonKey);
+    const action = row?.querySelector(`button[${savedFocus.action}]:not(:disabled)`);
+    const firstLessonTitle = currentCourseView === "lessons" ? lessonList.querySelector(".lesson-copy h3") : null;
+    const target = action || firstLessonTitle || detailTitle;
+    if (target === firstLessonTitle) target.tabIndex = -1;
+    focusRouteTarget(target);
   } else if (!trialFocus && focusHeading && document.activeElement === coursePage) {
     (trialTitle || detailTitle).focus({ preventScroll: true });
   }
