@@ -47,8 +47,8 @@ class SessionRefresh(unittest.TestCase):
         cls.server_thread.join()
         cls.server.server_close()
 
-    def open_session(self, role, respond):
-        context = self.browser.new_context()
+    def open_session(self, role, respond, *, viewport=None, staff_login=None, workspace=None):
+        context = self.browser.new_context(viewport=viewport)
         self.addCleanup(context.close)
         page = context.new_page()
         student = role == "Student"
@@ -65,6 +65,10 @@ class SessionRefresh(unittest.TestCase):
             path = urlparse(route.request.url).path
             if path == endpoint:
                 respond(route, refreshed)
+            elif path == "/api/staff/login" and staff_login is not None:
+                staff_login(route)
+            elif path == "/api/staff/workspace" and workspace is not None:
+                workspace(route)
             else:
                 route.fulfill(json={})
 
@@ -116,6 +120,7 @@ class SessionRefresh(unittest.TestCase):
                 self.assert_profile(page, storage, refreshed)
                 if role != "Student":
                     expect(page.locator(".app")).to_have_class(re.compile(f"is-staff-{role.lower()}"))
+                    expect(page.locator('section[data-page="messages"]')).to_be_visible()
 
     def test_401_clears_the_current_session(self):
         for role in ("Student", "Admin", "Teacher", "Curator"):
@@ -124,6 +129,73 @@ class SessionRefresh(unittest.TestCase):
                     role, lambda route, _payload: route.fulfill(status=401, json={})
                 )
                 page.wait_for_function("(key) => localStorage.getItem(key) === null", arg=storage)
+                if role == "Student":
+                    expect(page.locator('section[data-page="home"]')).to_be_visible()
+                    page.get_by_role("button", name="Профиль пользователя").click()
+                    expect(page.locator("#login-form")).to_be_visible()
+                    expect(page.locator("#staff-login-form")).to_be_hidden()
+
+    def test_staff_expiry_opens_login_and_allows_sign_in_again(self):
+        for role in ("Admin", "Teacher", "Curator"):
+            for width in (390, 1440):
+                with self.subTest(role=role, width=width):
+                    signed_in = profile(role, "signed-in")
+
+                    def login(route):
+                        payload = route.request.post_data_json
+                        if payload == {"role": role, "login": "fixture-login", "password": "fixture-password"}:
+                            route.fulfill(json=signed_in)
+                        else:
+                            route.fulfill(status=400, json={"message": "Unexpected fixture credentials"})
+
+                    page, notice, storage, _, _ = self.open_session(
+                        role, lambda route, _payload: route.fulfill(status=401, json={}),
+                        viewport={"width": width, "height": 900}, staff_login=login,
+                    )
+                    form = page.locator("#staff-login-form")
+                    role_input = form.get_by_role("combobox", name="Роль")
+                    login_input = form.get_by_label("Логин")
+                    password_input = form.get_by_label("Пароль")
+                    submit = form.get_by_role("button", name="Войти")
+                    expect(form).to_be_visible()
+                    status = page.locator("#staff-auth-status")
+                    expect(status).to_contain_text("Сессия команды истекла")
+                    expect(status).to_be_in_viewport()
+                    expect(page.locator('section[data-page="messages"]')).to_be_hidden()
+                    expect(page.locator(".app")).not_to_have_class(re.compile("is-staff-mode"))
+                    expect(notice).to_be_hidden()
+                    expect(page.locator('[data-session-notice="workspace"]')).to_be_hidden()
+                    self.assert_profile(page, storage, None)
+                    expect(role_input).to_have_value(role)
+                    expect(role_input).to_be_focused()
+                    page.keyboard.press("Tab")
+                    expect(login_input).to_be_focused()
+                    page.keyboard.type("fixture-login")
+                    page.keyboard.press("Tab")
+                    expect(password_input).to_be_focused()
+                    page.keyboard.type("fixture-password")
+                    page.keyboard.press("Tab")
+                    expect(submit).to_be_focused()
+                    page.keyboard.press("Enter")
+                    expect(page.locator(".app")).to_have_class(re.compile(f"is-staff-{role.lower()}"))
+                    expect(page.locator('section[data-page="messages"]')).to_be_visible()
+                    expect(form).to_be_hidden()
+                    self.assert_profile(page, storage, signed_in)
+                    page.get_by_role("button", name="Профиль пользователя").click()
+                    page.get_by_role("button", name="Выйти из кабинета команды").click()
+                    expect(form).to_be_visible()
+                    expect(status).to_contain_text("Вы вышли")
+                    self.assert_profile(page, storage, None)
+
+    def test_staff_workspace_expiry_opens_the_same_login(self):
+        page, notice, storage, _, _ = self.open_session(
+            "Teacher", lambda route, _payload: route.fulfill(json=profile("Teacher", "initial")),
+            workspace=lambda route: route.fulfill(status=401, json={}),
+        )
+        expect(page.locator("#staff-login-form")).to_be_visible()
+        expect(page.locator("#staff-auth-status")).to_contain_text("Сессия команды истекла")
+        expect(notice).to_be_hidden()
+        self.assert_profile(page, storage, None)
 
     def test_timeout_keeps_session(self):
         for role in ("Student", "Teacher"):
