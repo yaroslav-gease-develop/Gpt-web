@@ -430,8 +430,12 @@ async function runRuntimeMigrations(client) {
     ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS sender_student_id INTEGER REFERENCES students(id) ON DELETE SET NULL;
     ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS sender_staff_role TEXT;
     ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS sender_staff_id INTEGER;
+    ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS send_attempt_id UUID;
     CREATE INDEX IF NOT EXISTS idx_chat_messages_sender_student ON chat_messages(sender_student_id);
     CREATE INDEX IF NOT EXISTS idx_chat_messages_sender_staff ON chat_messages(sender_staff_role, sender_staff_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_messages_send_attempt
+      ON chat_messages (chat_id, sender_role, COALESCE(sender_student_id, sender_staff_id), send_attempt_id)
+      WHERE send_attempt_id IS NOT NULL;
 
     CREATE TABLE IF NOT EXISTS chat_reads (
       chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
@@ -7391,22 +7395,48 @@ app.post(
     const actor = await getMessageActorFromRequest(request);
     const conversationId = toInt(request.body.conversationId, 0);
     const messageText = cleanText(request.body.messageText, 2000);
+    const attemptId = request.body.attemptId ?? null;
 
     if (!conversationId || !messageText) {
       throw createHttpError(400, "Выберите чат и введите сообщение.");
     }
+    if (attemptId !== null && (typeof attemptId !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(attemptId))) {
+      throw createHttpError(400, "Некорректный идентификатор попытки отправки.");
+    }
 
     await assertConversationAllowed(actor, conversationId);
-    await dbQuery(
+    const inserted = await dbOne(
       `
-        INSERT INTO chat_messages (chat_id, sender_role, sender_name, message_text, sender_student_id, sender_staff_role, sender_staff_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        INSERT INTO chat_messages (
+          chat_id, sender_role, sender_name, message_text, sender_student_id, sender_staff_role, sender_staff_id, send_attempt_id
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        ON CONFLICT (chat_id, sender_role, COALESCE(sender_student_id, sender_staff_id), send_attempt_id)
+          WHERE send_attempt_id IS NOT NULL DO NOTHING
+        RETURNING id
       `,
-      [conversationId, actor.role, actor.name, messageText, actor.senderStudentId || null, actor.senderStaffRole || null, actor.senderStaffId || null],
+      [conversationId, actor.role, actor.name, messageText, actor.senderStudentId, actor.senderStaffRole, actor.senderStaffId, attemptId],
     );
+    let messageId = inserted?.id;
+    if (!inserted) {
+      // A separate statement can see the row committed by a concurrent insert.
+      const saved = await dbOne(
+        `
+          SELECT id, message_text FROM chat_messages
+          WHERE chat_id = $1 AND sender_role = $2
+            AND COALESCE(sender_student_id, sender_staff_id) = $3 AND send_attempt_id = $4
+        `,
+        [conversationId, actor.role, actor.id, attemptId],
+      );
+      if (saved?.message_text !== messageText) {
+        throw createHttpError(409, "Попытка отправки уже относится к другому сообщению.");
+      }
+      messageId = saved.id;
+    }
     await markConversationRead(actor, conversationId);
 
-    response.status(201).json({ ok: true, source: "database", activeConversationId: conversationId });
+    response.status(inserted ? 201 : 200).json({ ok: true, source: "database", activeConversationId: conversationId, messageId });
   }),
 );
 

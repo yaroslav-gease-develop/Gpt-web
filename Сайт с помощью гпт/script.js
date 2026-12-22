@@ -550,6 +550,7 @@ let messageDraftKey = "";
 let messageSelection = 0;
 const messageDrafts = new Map();
 const messageSends = new Map();
+const messageAttempts = new Map();
 const MESSAGE_TIMEOUT_MS = 15000;
 let latestStaffWorkspace = null;
 let currentConversationId = null;
@@ -7830,6 +7831,7 @@ function resetMessageView() {
   messageStartModalOpen = false;
   messageDrafts.clear();
   messageSends.clear();
+  messageAttempts.clear();
   if (messageTextInput) {
     messageTextInput.value = "";
   }
@@ -9030,6 +9032,9 @@ async function submitMessage(event) {
 
   const draft = messageDrafts.get(key)?.text === text ? messageDrafts.get(key) : { text };
   messageDrafts.set(key, draft);
+  const previousAttempt = messageAttempts.get(key);
+  const attempt = previousAttempt?.text === text ? previousAttempt : { text, id: crypto.randomUUID() };
+  messageAttempts.set(key, attempt);
   const pending = { text: "Отправляю сообщение...", type: "pending" };
   messageSends.set(key, pending);
   renderMessageComposer(true);
@@ -9043,7 +9048,7 @@ async function submitMessage(event) {
     const response = await apiFetch("/api/messages", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ conversationId: key, messageText: text }),
+      body: JSON.stringify({ conversationId: key, messageText: text, attemptId: attempt.id }),
       signal: AbortSignal.timeout(MESSAGE_TIMEOUT_MS),
     });
     if (response.status >= 400 && response.status < 500) {
@@ -9061,6 +9066,7 @@ async function submitMessage(event) {
   }
 
   if (sent) {
+    messageAttempts.delete(key);
     status = { text: "Сообщение отправлено.", type: "success" };
     if (messageDrafts.get(key) === draft) {
       messageDrafts.delete(key);
