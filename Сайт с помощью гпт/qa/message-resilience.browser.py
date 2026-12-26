@@ -89,6 +89,10 @@ class MessageResilience(unittest.TestCase):
                 self.pending_reads.append(route)
             else:
                 route.fulfill(json=self.history(chat_id))
+        elif parsed.path in ("/api/auth/login", "/api/staff/login"):
+            identity = self.profile["account" if self.student else "staff"]
+            identity["authToken"] = "fixture-renewed"
+            route.fulfill(json=self.profile)
         elif parsed.path in ("/api/account", "/api/staff/me"):
             route.fulfill(json=self.profile)
         elif parsed.path.startswith("/api/"):
@@ -180,6 +184,49 @@ class MessageResilience(unittest.TestCase):
         self.refresh.click()
         expect(self.thread).to_contain_text("История 1")
         self.assertEqual(self.post_count, 2)
+
+    def test_expired_session_during_send_returns_to_login(self):
+        for role in ("Student", "Teacher"):
+            for width in (390, 1440):
+                with self.subTest(role=role, width=width):
+                    self.open_messages(role, width)
+                    expect(self.thread).to_contain_text("История 1")
+                    self.send("Черновик").fulfill(status=500, json={})
+                    expect(self.page.locator("#message-send-status")).to_contain_text("Доставка не подтверждена")
+                    expect(self.thread).to_contain_text("История 1")
+                    expect(self.input).to_have_value("Черновик")
+
+                    self.send("Черновик").fulfill(status=401, json={})
+                    login_form = self.page.locator("#login-form" if self.student else "#staff-login-form")
+                    login = login_form.locator("[name=login]")
+                    if self.student:
+                        expect(login).to_be_focused()
+                    else:
+                        role_field = login_form.locator("[name=role]")
+                        expect(role_field).to_be_focused()
+                        expect(role_field).to_have_value(role)
+                        self.page.keyboard.press("Tab")
+                        expect(login).to_be_focused()
+                    expect(self.thread).not_to_contain_text("История 1")
+                    self.assertFalse(self.input.is_visible() and self.input.is_enabled())
+                    self.assertEqual(self.post_count, 2)
+
+                    self.page.keyboard.type("fixture")
+                    self.page.keyboard.press("Tab")
+                    self.page.keyboard.type("fixture-password")
+                    self.page.keyboard.press("Enter")
+                    if self.student:
+                        expect(login_form).to_be_hidden()
+                        self.page.evaluate("openMessages()")
+                    expect(self.thread).to_contain_text("История 1")
+                    expect(self.input).to_have_value("")
+                    self.assertEqual(self.post_count, 2)
+
+                    self.send("Новая отправка").fulfill(
+                        status=201, json={"ok": True, "activeConversationId": 1}
+                    )
+                    expect(self.input).to_have_value("")
+                    self.assertEqual(self.post_count, 3)
 
     def test_forbidden_refresh_hides_history_and_keeps_session_drafts(self):
         for role, width in (("Student", 390), ("Teacher", 1440)):
