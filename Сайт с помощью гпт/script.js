@@ -3020,6 +3020,18 @@ function sessionLoadMessage(error) {
   return error.status ? "Не удалось обновить данные кабинета." : "Не удалось связаться с сервером.";
 }
 
+function expireStudentSession({ openLogin = false } = {}) {
+  const message = "Сессия истекла. Войдите заново, чтобы увидеть личный прогресс.";
+  clearStoredAccount();
+  if (openLogin) {
+    openAccount({ replace: true });
+    setAuthMode("student");
+    setAuthStatus(message, "error");
+    loginForm?.querySelector("[name='login']")?.focus();
+  }
+  applyGuestUi(message);
+}
+
 async function loadAccount() {
   if (!hasAuthenticatedAccount()) {
     applyGuestUi();
@@ -3048,8 +3060,7 @@ async function loadAccount() {
       return null;
     }
     if (error.status === 401) {
-      clearStoredAccount();
-      applyGuestUi("Сессия истекла. Войдите заново, чтобы увидеть личный прогресс.");
+      expireStudentSession();
     } else {
       showSessionNotice("student", `Кабинет ученика. ${sessionLoadMessage(error)} Отображаемые данные могут быть устаревшими.`);
     }
@@ -9043,6 +9054,7 @@ async function submitMessage(event) {
     text: "Доставка не подтверждена. Проверьте переписку перед повторной отправкой.",
     type: "error",
   };
+  let responseStatus;
   let sent = false;
   try {
     const response = await apiFetch("/api/messages", {
@@ -9051,6 +9063,7 @@ async function submitMessage(event) {
       body: JSON.stringify({ conversationId: key, messageText: text, attemptId: attempt.id }),
       signal: AbortSignal.timeout(MESSAGE_TIMEOUT_MS),
     });
+    responseStatus = response.status;
     if (response.status >= 400 && response.status < 500) {
       status = { text: "Сообщение отклонено. Черновик сохранён.", type: "error" };
     } else if (response.ok) {
@@ -9062,6 +9075,15 @@ async function submitMessage(event) {
   }
 
   if (getMessageSession() !== session || messageSends.get(key) !== pending) {
+    return;
+  }
+
+  if (responseStatus === 401) {
+    if (hasAuthenticatedStaff()) {
+      expireStaffSession();
+    } else {
+      expireStudentSession({ openLogin: true });
+    }
     return;
   }
 
