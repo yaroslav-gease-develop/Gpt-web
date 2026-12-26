@@ -42,6 +42,9 @@ class MessageResilience(unittest.TestCase):
             f"localStorage.setItem({json.dumps(storage)}, {json.dumps(json.dumps(self.profile))})"
         )
         self.next_read = initial_failure
+        self.expired = False
+        self.hold_profile = False
+        self.pending_profiles = []
         self.pending_reads = []
         self.pending_posts = []
         self.post_count = 0
@@ -83,6 +86,9 @@ class MessageResilience(unittest.TestCase):
                 route.fulfill(status=500, json={})
             elif mode == "403":
                 route.fulfill(status=403, json={})
+            elif mode == "401":
+                self.expired = True
+                route.fulfill(status=401, json={})
             elif mode == "invalid":
                 route.fulfill(json={"messages": ["broken"]})
             elif mode == "hold":
@@ -90,11 +96,17 @@ class MessageResilience(unittest.TestCase):
             else:
                 route.fulfill(json=self.history(chat_id))
         elif parsed.path in ("/api/auth/login", "/api/staff/login"):
+            self.expired = False
             identity = self.profile["account" if self.student else "staff"]
             identity["authToken"] = "fixture-renewed"
             route.fulfill(json=self.profile)
         elif parsed.path in ("/api/account", "/api/staff/me"):
-            route.fulfill(json=self.profile)
+            if self.expired and self.hold_profile:
+                self.pending_profiles.append(route)
+            elif self.expired:
+                route.fulfill(status=401, json={})
+            else:
+                route.fulfill(json=self.profile)
         elif parsed.path.startswith("/api/"):
             route.fulfill(json={})
         else:
@@ -184,6 +196,58 @@ class MessageResilience(unittest.TestCase):
         self.refresh.click()
         expect(self.thread).to_contain_text("История 1")
         self.assertEqual(self.post_count, 2)
+
+    def test_expired_session_on_first_read_returns_to_login(self):
+        for role in ("Student", "Teacher"):
+            for width in (390, 1440):
+                with self.subTest(role=role, width=width):
+                    self.open_messages(role, width, initial_failure="401")
+                    form = self.page.locator("#login-form" if self.student else "#staff-login-form")
+                    login = form.locator("[name=login]")
+                    if not self.student:
+                        role_field = form.locator("[name=role]")
+                        expect(role_field).to_be_focused()
+                        expect(role_field).to_have_value(role)
+                        self.page.keyboard.press("Tab")
+                    expect(login).to_be_focused()
+                    expect(self.thread).not_to_contain_text("История 1")
+                    expect(self.input).to_be_disabled()
+                    self.page.keyboard.type("fixture")
+                    self.page.keyboard.press("Tab")
+                    self.page.keyboard.type("fixture-password")
+                    self.page.keyboard.press("Enter")
+                    if self.student:
+                        expect(form).to_be_hidden()
+                        self.page.evaluate("openMessages()")
+                    expect(self.thread).to_contain_text("История 1")
+                    self.assertEqual(self.post_count, 0)
+
+    def test_expired_read_keeps_newly_selected_page(self):
+        self.open_messages("Student", 1440)
+        expect(self.thread).to_contain_text("История 1")
+        self.hold_profile = True
+        self.next_read = "401"
+        self.refresh.click()
+        self.wait_for_routes(self.pending_profiles)
+        expect(self.thread).not_to_contain_text("История 1")
+        expect(self.input).to_be_disabled()
+        self.page.evaluate("openSupport()")
+        self.pending_profiles.pop().fulfill(status=401, json={})
+        expect(self.page.locator("[data-page=support]")).to_be_visible()
+        expect(self.page.locator("#login-form")).to_be_hidden()
+        expect(self.page.locator("#message-list")).to_contain_text("Войдите в аккаунт")
+        self.assertEqual(self.post_count, 0)
+
+    def test_expired_background_read_keeps_current_page(self):
+        self.open_messages("Student", 1440)
+        expect(self.thread).to_contain_text("История 1")
+        self.page.evaluate("openSupport()")
+        self.next_read = "401"
+        self.page.evaluate("loadMessages(undefined, { markRead: false })")
+        expect(self.thread).to_contain_text("Войдите в аккаунт")
+        expect(self.page.locator("[data-page=support]")).to_be_visible()
+        expect(self.page.locator("#login-form")).to_be_hidden()
+        self.assertEqual(self.post_count, 0)
 
     def test_expired_session_during_send_returns_to_login(self):
         for role in ("Student", "Teacher"):
