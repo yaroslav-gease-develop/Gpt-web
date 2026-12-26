@@ -3032,7 +3032,7 @@ function expireStudentSession({ openLogin = false } = {}) {
   applyGuestUi(message);
 }
 
-async function loadAccount() {
+async function loadAccount({ shouldOpenLogin = () => false } = {}) {
   if (!hasAuthenticatedAccount()) {
     applyGuestUi();
     return null;
@@ -3060,7 +3060,7 @@ async function loadAccount() {
       return null;
     }
     if (error.status === 401) {
-      expireStudentSession();
+      expireStudentSession({ openLogin: shouldOpenLogin() });
     } else {
       showSessionNotice("student", `Кабинет ученика. ${sessionLoadMessage(error)} Отображаемые данные могут быть устаревшими.`);
     }
@@ -7831,9 +7831,11 @@ function getMessageSession() {
     : "";
 }
 
-function resetMessageView() {
-  messageLoad?.abort();
-  messageLoad = null;
+function resetMessageView({ keepLoad = false } = {}) {
+  if (!keepLoad) {
+    messageLoad?.abort();
+    messageLoad = null;
+  }
   messageSelection += 1;
   latestMessages = null;
   currentConversationId = null;
@@ -8642,6 +8644,8 @@ async function loadMessages(conversationId = currentConversationId, options = {}
   const request = new AbortController();
   messageLoad = request;
   const isCurrent = () => messageLoad === request && getMessageSession() === session;
+  const markRead = options.markRead ?? isMessagesPageVisible();
+  const messageRoute = markRead && isMessagesPageVisible() ? activeRoute : null;
   setMessageStatus("Загружаю сообщения...", "pending");
   if (!latestMessages) {
     if (conversationList) {
@@ -8659,7 +8663,7 @@ async function loadMessages(conversationId = currentConversationId, options = {}
     if (conversationId) {
       query.set("conversationId", conversationId);
     }
-    if (options.markRead ?? isMessagesPageVisible()) {
+    if (markRead) {
       query.set("markRead", "1");
     }
 
@@ -8672,10 +8676,15 @@ async function loadMessages(conversationId = currentConversationId, options = {}
       return null;
     }
     if (response.status === 401) {
-      // Let the account endpoints reconcile the session as they do elsewhere.
-      void (hasAuthenticatedStaff() ? loadStaffMe() : loadAccount());
-      resetMessageView();
+      resetMessageView({ keepLoad: true });
       setMessageStatus("Доступ к сообщениям недоступен. Проверьте вход и повторите.", "error", true);
+      if (hasAuthenticatedStaff()) {
+        void loadStaffMe();
+      } else {
+        await loadAccount({
+          shouldOpenLogin: () => messageRoute !== null && activeRoute === messageRoute && isCurrent(),
+        });
+      }
       return null;
     }
     if (response.status === 403) {
