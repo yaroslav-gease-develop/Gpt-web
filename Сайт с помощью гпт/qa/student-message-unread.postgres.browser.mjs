@@ -97,8 +97,12 @@ async function verify(page, db, origin, t, width) {
 
   await page.route(`**${historyPath}?*`, (route) => route.abort("connectionreset"), { times: 1 });
   const messages = page.locator("[data-open-messages]:visible").first();
-  await messages.focus();
-  await page.keyboard.press("Enter");
+  if (width === 390) {
+    await messages.tap();
+  } else {
+    await messages.focus();
+    await page.keyboard.press("Enter");
+  }
   const retry = page.getByRole("button", { name: "Повторить", exact: true }).filter({ visible: true });
   await retry.waitFor();
   assert.equal(historyRequests.length, 1);
@@ -123,12 +127,46 @@ async function verify(page, db, origin, t, width) {
   await page.reload();
   assert.equal((await rejection).status(), 401);
   assert.equal(new URL(page.url()).hash, "#account");
-  await page.locator("#logout-button").click();
-  await badge.waitFor({ state: "detached" });
+  await db.query(
+    "INSERT INTO chat_messages (chat_id, sender_role, sender_name, message_text) VALUES ($1, 'Teacher', 'Тестовый преподаватель', 'Новое сообщение')",
+    [fixture.chatId],
+  );
+  let releasePreviousCount;
+  const previousCountHeld = new Promise((resolve) => { releasePreviousCount = resolve; });
+  let resolvePreviousCount;
+  let rejectPreviousCount;
+  const previousCountReady = new Promise((resolve, reject) => {
+    resolvePreviousCount = resolve;
+    rejectPreviousCount = reject;
+  });
+  let finishPreviousCount;
+  const previousCountFinished = new Promise((resolve) => { finishPreviousCount = resolve; });
+  await page.route(`**${countPath}`, async (route) => {
+    try {
+      const response = await route.fetch({ timeout: 5000 });
+      resolvePreviousCount(await response.json());
+      await previousCountHeld;
+      await route.fulfill({ response });
+    } catch (error) {
+      rejectPreviousCount(error);
+    } finally {
+      finishPreviousCount();
+    }
+  }, { times: 1 });
+  try {
+    await page.reload();
+    assert.deepEqual(await previousCountReady, { unreadTotal: 1 });
+    await page.locator("#logout-button").click();
+    await badge.waitFor({ state: "detached" });
 
-  const secondCount = page.waitForResponse(isResponse(countPath));
-  await signIn(page, 1, fixture.password);
-  assert.deepEqual(await (await secondCount).json(), { unreadTotal: 0 });
+    const secondCount = page.waitForResponse(isResponse(countPath));
+    await signIn(page, 1, fixture.password);
+    assert.deepEqual(await (await secondCount).json(), { unreadTotal: 0 });
+    await badgeCount(0);
+  } finally {
+    releasePreviousCount();
+  }
+  await previousCountFinished;
   await badgeCount(0);
   assert.equal(historyRequests.length, 2);
   assert.equal(await reads(), 1);
@@ -144,7 +182,11 @@ test("student badge loads separately from the authorized message history", { tim
     for (const width of [390, 1440]) {
       await t.test(`${width} × 900`, () => withTemporaryDatabase("message_badge", async (db, url) => {
         await withApp(url, async (origin) => {
-          const page = await browser.newPage({ viewport: { width, height: 900 } });
+          const page = await browser.newPage({
+            viewport: { width, height: 900 },
+            hasTouch: width === 390,
+            isMobile: width === 390,
+          });
           try {
             await verify(page, db, origin, t, width);
           } finally {
