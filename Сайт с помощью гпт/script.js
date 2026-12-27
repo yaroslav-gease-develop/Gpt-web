@@ -559,7 +559,8 @@ let messageTabLockedByUser = false;
 let messageStartModalOpen = false;
 let messageStartRoleFilter = "all";
 let messageStartCourseFilter = "all";
-let latestMessageUnreadState = { total: 0, byTab: {} };
+let latestMessageUnreadState = { total: null, byTab: {} };
+let studentMessageUnreadRequest = null;
 let activeStreamChatId = null;
 let globalStreamsAuthToken = null;
 let latestGlobalStreams = [];
@@ -1240,11 +1241,12 @@ function setActiveNav(pageName) {
   });
 }
 
-function updateMessagesNavUnread(count = latestMessageUnreadState.total || 0) {
+function updateMessagesNavUnread(count = latestMessageUnreadState.total) {
+  const isStudent = hasAuthenticatedAccount() && !hasAuthenticatedStaff();
   document.querySelectorAll("[data-open-messages], [data-staff-page='messages']").forEach((button) => {
     let badge = button.querySelector(".side-link__badge");
 
-    if (!count) {
+    if (!count && !(isStudent && count === 0)) {
       badge?.remove();
       button.classList.remove("has-unread");
       return;
@@ -1256,9 +1258,9 @@ function updateMessagesNavUnread(count = latestMessageUnreadState.total || 0) {
       button.append(badge);
     }
 
-    badge.textContent = formatNumber(Math.min(Number(count) || 0, 99));
+    badge.textContent = formatNumber(isStudent ? count : Math.min(count, 99));
     badge.setAttribute("aria-label", `${formatNumber(count)} непрочитанных сообщений`);
-    button.classList.add("has-unread");
+    button.classList.toggle("has-unread", count > 0);
   });
 }
 
@@ -7832,6 +7834,7 @@ function getMessageSession() {
 }
 
 function resetMessageView({ keepLoad = false } = {}) {
+  cancelStudentMessageUnreadCount();
   if (!keepLoad) {
     messageLoad?.abort();
     messageLoad = null;
@@ -8510,8 +8513,8 @@ function renderMessages(payload) {
     acc[tab.key] = Number(tab.unreadCount) || 0;
     return acc;
   }, {});
-  latestMessageUnreadState = { total: unreadTotal, byTab: unreadByTab };
-  updateMessagesNavUnread(unreadTotal);
+  latestMessageUnreadState = { total: payload ? unreadTotal : null, byTab: unreadByTab };
+  updateMessagesNavUnread();
 
   if (!actor) {
     currentConversationId = null;
@@ -8628,6 +8631,44 @@ function isMessagesPageVisible() {
   return Boolean(messagesPage && !messagesPage.classList.contains("is-hidden"));
 }
 
+function cancelStudentMessageUnreadCount() {
+  studentMessageUnreadRequest?.abort();
+  studentMessageUnreadRequest = null;
+}
+
+async function loadStudentMessageUnreadCount() {
+  if (!hasAuthenticatedAccount() || hasAuthenticatedStaff() || isMessagesPageVisible()) {
+    return;
+  }
+
+  const session = syncMessageSession();
+  cancelStudentMessageUnreadCount();
+  const request = new AbortController();
+  studentMessageUnreadRequest = request;
+
+  try {
+    const response = await apiFetch("/api/messages/unread-count", {
+      cache: "no-store",
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(MESSAGE_TIMEOUT_MS)]),
+    });
+    if (!response.ok) {
+      return;
+    }
+    const { unreadTotal } = await response.json();
+    if (studentMessageUnreadRequest === request && getMessageSession() === session &&
+        !isMessagesPageVisible() && Number.isSafeInteger(unreadTotal) && unreadTotal >= 0) {
+      latestMessageUnreadState.total = unreadTotal;
+      updateMessagesNavUnread();
+    }
+  } catch {
+    // The background badge may be unavailable while the rest of the account remains usable.
+  } finally {
+    if (studentMessageUnreadRequest === request) {
+      studentMessageUnreadRequest = null;
+    }
+  }
+}
+
 async function loadMessages(conversationId = currentConversationId, options = {}) {
   const sessionChanged = messageSession !== getMessageSession();
   const session = syncMessageSession();
@@ -8636,6 +8677,13 @@ async function loadMessages(conversationId = currentConversationId, options = {}
     setMessageStatus("Войдите как ученик или сотрудник команды.", "error");
     return null;
   }
+  const isStudent = hasAuthenticatedAccount() && !hasAuthenticatedStaff();
+  if (isStudent && !isMessagesPageVisible()) {
+    await loadStudentMessageUnreadCount();
+    return null;
+  }
+
+  cancelStudentMessageUnreadCount();
   if (sessionChanged) {
     conversationId = null;
   }
@@ -8643,7 +8691,9 @@ async function loadMessages(conversationId = currentConversationId, options = {}
   messageLoad?.abort();
   const request = new AbortController();
   messageLoad = request;
-  const isCurrent = () => messageLoad === request && getMessageSession() === session;
+  const historyRoute = activeRoute;
+  const isCurrent = () => messageLoad === request && getMessageSession() === session &&
+    (!isStudent || activeRoute === historyRoute);
   const markRead = options.markRead ?? isMessagesPageVisible();
   const messageRoute = markRead && isMessagesPageVisible() ? activeRoute : null;
   setMessageStatus("Загружаю сообщения...", "pending");
@@ -13329,6 +13379,7 @@ if (hasAuthenticatedAccount(currentAccount) && !isStaffMode() && currentAccountM
 }
 
 updateStaffSessionUi(currentStaff);
+void loadStudentMessageUnreadCount();
 
 if (hasAuthenticatedStaff(currentStaff)) {
   loadStaffMe();

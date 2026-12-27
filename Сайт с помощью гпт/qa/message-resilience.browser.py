@@ -42,6 +42,7 @@ class MessageResilience(unittest.TestCase):
             f"localStorage.setItem({json.dumps(storage)}, {json.dumps(json.dumps(self.profile))})"
         )
         self.next_read = initial_failure
+        self.badge_status = 200
         self.expired = False
         self.hold_profile = False
         self.pending_profiles = []
@@ -74,6 +75,8 @@ class MessageResilience(unittest.TestCase):
         parsed = urlparse(route.request.url)
         if parsed.netloc != "127.0.0.1":
             route.abort()
+        elif parsed.path == "/api/messages/unread-count":
+            route.fulfill(status=self.badge_status, json={"unreadTotal": 0})
         elif parsed.path == "/api/messages" and route.request.method == "POST":
             self.post_count += 1
             self.pending_posts.append(route)
@@ -238,13 +241,15 @@ class MessageResilience(unittest.TestCase):
         expect(self.page.locator("#message-list")).to_contain_text("Войдите в аккаунт")
         self.assertEqual(self.post_count, 0)
 
-    def test_expired_background_read_keeps_current_page(self):
+    def test_expired_background_badge_keeps_current_page(self):
         self.open_messages("Student", 1440)
         expect(self.thread).to_contain_text("История 1")
         self.page.evaluate("openSupport()")
-        self.next_read = "401"
-        self.page.evaluate("loadMessages(undefined, { markRead: false })")
-        expect(self.thread).to_contain_text("Войдите в аккаунт")
+        self.badge_status = 401
+        with self.page.expect_response("**/api/messages/unread-count") as count_response:
+            self.page.evaluate("loadMessages(undefined, { markRead: false })")
+        self.assertEqual(count_response.value.status, 401)
+        expect(self.thread).to_contain_text("История 1")
         expect(self.page.locator("[data-page=support]")).to_be_visible()
         expect(self.page.locator("#login-form")).to_be_hidden()
         self.assertEqual(self.post_count, 0)

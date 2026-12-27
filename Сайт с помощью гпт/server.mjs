@@ -7366,6 +7366,25 @@ app.get(
 );
 
 app.get(
+  "/api/messages/unread-count",
+  asyncRoute(async (request, response) => {
+    const actor = await getMessageActorFromRequest(request);
+    if (actor.role !== "Student") {
+      throw createHttpError(403, "Счётчик доступен в кабинете ученика.");
+    }
+
+    const conversations = await dbQuery(
+      `SELECT ch.id FROM chats ch WHERE ${messageConversationScope(actor)}`,
+      [actor.id],
+    );
+    const unreadCounts = await getConversationUnreadCounts(actor, conversations.rows.map(({ id }) => id));
+    const unreadTotal = Array.from(unreadCounts.values()).reduce((total, count) => total + count, 0);
+    response.set("Cache-Control", "private, no-store");
+    response.json({ unreadTotal });
+  }),
+);
+
+app.get(
   "/api/messages/recipients",
   asyncRoute(async (request, response) => {
     const actor = await getMessageActorFromRequest(request);
@@ -7884,15 +7903,18 @@ async function getConversationUnreadCounts(actor, conversationIds = []) {
   return new Map(result.rows.map((row) => [Number(row.conversationId), Number(row.unreadCount) || 0]));
 }
 
+function messageConversationScope(actor) {
+  return actor.role === "Student"
+    ? "((ch.student_id = $1 AND ch.chat_type IN ('StudentTeacher', 'StudentCurator', 'StudentAdmin')) OR (ch.chat_type = 'StudentFriend' AND (ch.student_id = $1 OR ch.friend_student_id = $1)))"
+    : actor.role === "Teacher"
+      ? "ch.teacher_id = $1 AND ch.chat_type IN ('StudentTeacher', 'TeacherAdmin')"
+      : actor.role === "Curator"
+        ? "ch.curator_id = $1 AND ch.chat_type IN ('StudentCurator', 'CuratorAdmin')"
+        : "ch.admin_id = $1 AND ch.chat_type IN ('TeacherAdmin', 'CuratorAdmin', 'StudentAdmin')";
+}
+
 async function getMessagesPayload(actor, requestedConversationId = 0, { markRead = false } = {}) {
-  const where =
-    actor.role === "Student"
-      ? "((ch.student_id = $1 AND ch.chat_type IN ('StudentTeacher', 'StudentCurator', 'StudentAdmin')) OR (ch.chat_type = 'StudentFriend' AND (ch.student_id = $1 OR ch.friend_student_id = $1)))"
-      : actor.role === "Teacher"
-        ? "ch.teacher_id = $1 AND ch.chat_type IN ('StudentTeacher', 'TeacherAdmin')"
-        : actor.role === "Curator"
-          ? "ch.curator_id = $1 AND ch.chat_type IN ('StudentCurator', 'CuratorAdmin')"
-          : "ch.admin_id = $1 AND ch.chat_type IN ('TeacherAdmin', 'CuratorAdmin', 'StudentAdmin')";
+  const where = messageConversationScope(actor);
 
   const conversations = await dbQuery(
     `
