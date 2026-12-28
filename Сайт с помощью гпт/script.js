@@ -8696,6 +8696,7 @@ async function loadMessages(conversationId = currentConversationId, options = {}
     (!isStudent || activeRoute === historyRoute);
   const markRead = options.markRead ?? isMessagesPageVisible();
   const messageRoute = markRead && isMessagesPageVisible() ? activeRoute : null;
+  let readConfirmed = false;
   setMessageStatus("Загружаю сообщения...", "pending");
   if (!latestMessages) {
     if (conversationList) {
@@ -8722,6 +8723,7 @@ async function loadMessages(conversationId = currentConversationId, options = {}
       cache: "no-store",
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(MESSAGE_TIMEOUT_MS)]),
     });
+    readConfirmed = markRead && response.ok;
     if (!isCurrent()) {
       return null;
     }
@@ -8780,6 +8782,10 @@ async function loadMessages(conversationId = currentConversationId, options = {}
   } finally {
     if (messageLoad === request) {
       messageLoad = null;
+      if (isStudent && readConfirmed && getMessageSession() === session && !isMessagesPageVisible()) {
+        // The server can mark the chat read before the student returns to the account.
+        void loadStudentMessageUnreadCount();
+      }
     }
   }
 }
