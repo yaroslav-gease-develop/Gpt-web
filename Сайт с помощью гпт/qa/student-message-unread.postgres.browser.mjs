@@ -173,6 +173,93 @@ async function verify(page, db, origin, t, width) {
   t.diagnostic(`${width} px: login badge 1 JSON / ${countBody.length} bytes; manual retry to visible history ${elapsed} ms`);
 }
 
+async function verifyBadgeAfterBack(page, db, origin, width) {
+  const fixture = await seed(db);
+  const historyPath = "/api/messages";
+  const countPath = "/api/messages/unread-count";
+  const isHistory = (response) => new URL(response.url()).pathname === historyPath;
+  const badge = page.locator("[data-open-messages] .side-link__badge").first();
+  const reads = async () => (await db.query("SELECT COUNT(*)::int AS count FROM chat_reads")).rows[0].count;
+  const messages = async () => (await db.query("SELECT COUNT(*)::int AS count FROM chat_messages")).rows[0].count;
+  const messageCount = await messages();
+  let historyRequests = 0;
+  let sentMessages = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === historyPath) {
+      if (request.method() === "GET") historyRequests++;
+      if (request.method() === "POST") sentMessages++;
+    }
+  });
+  await page.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+
+  await page.goto(origin + "/#account");
+  const countResponse = page.waitForResponse((response) => new URL(response.url()).pathname === countPath);
+  await signIn(page, 0, fixture.password);
+  assert.deepEqual(await (await countResponse).json(), { unreadTotal: 1 });
+  await badge.filter({ hasText: /^1$/ }).waitFor();
+  assert.equal(historyRequests, 0);
+  assert.equal(await reads(), 0);
+
+  let receiveHistory;
+  let rejectHistory;
+  const historyReady = new Promise((resolve, reject) => {
+    receiveHistory = resolve;
+    rejectHistory = reject;
+  });
+  let releaseHistory;
+  const allowDelivery = new Promise((resolve) => { releaseHistory = resolve; });
+  await page.route((url) => url.pathname === historyPath, async (route) => {
+    try {
+      const response = await route.fetch({ timeout: 5000 });
+      receiveHistory(response.status());
+      await allowDelivery;
+      await route.fulfill({ response });
+    } catch (error) {
+      rejectHistory(error);
+    }
+  }, { times: 1 });
+
+  const messageLink = page.locator("[data-open-messages]:visible").first();
+  const text = page.locator("#message-list").getByText("Контрольное сообщение", { exact: true });
+  try {
+    await (width === 390 ? messageLink.tap() : messageLink.press("Enter"));
+    assert.equal(await historyReady, 200);
+    assert.equal(await reads(), 1);
+    assert.equal(await text.isVisible(), false);
+
+    await page.goBack();
+    await page.waitForURL("**/#account");
+    const focus = await page.evaluateHandle(() => document.activeElement);
+    const delivered = page.waitForResponse(isHistory);
+    releaseHistory();
+    assert.equal((await delivered).status(), 200);
+    await badge.filter({ hasText: /^0$/ }).waitFor();
+    assert.equal(new URL(page.url()).hash, "#account");
+    assert.equal(await page.locator("[data-open-account].is-active").count(), 1);
+    assert.equal(await page.evaluate((element) => document.activeElement === element, focus), true);
+    await focus.dispose();
+    assert.equal(await text.isVisible(), false);
+    assert.equal(historyRequests, 1);
+
+    const refreshed = page.waitForResponse(isHistory);
+    await page.goForward();
+    assert.equal((await refreshed).status(), 200);
+    await text.waitFor();
+    assert.equal(await page.locator("#message-form textarea").isEnabled(), true);
+    assert.equal(new URL(page.url()).hash, "#messages");
+    await page.goBack();
+    await page.waitForURL("**/#account");
+    assert.equal(await text.isVisible(), false);
+    assert.equal(historyRequests, 2);
+    assert.equal(sentMessages, 0);
+    assert.equal(await messages(), messageCount);
+  } finally {
+    releaseHistory();
+  }
+}
+
 test("student badge loads separately from the authorized message history", { timeout: 120_000 }, async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
@@ -189,6 +276,34 @@ test("student badge loads separately from the authorized message history", { tim
           });
           try {
             await verify(page, db, origin, t, width);
+          } finally {
+            await page.close();
+          }
+        });
+      }));
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("student badge refreshes when a read completes after browser Back", { timeout: 120_000 }, async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM_PATH,
+    args: ["--disable-dev-shm-usage"],
+  });
+  try {
+    for (const width of [390, 1440]) {
+      await t.test(`${width} × 900`, () => withTemporaryDatabase("message_badge_back", async (db, url) => {
+        await withApp(url, async (origin) => {
+          const page = await browser.newPage({
+            viewport: { width, height: 900 },
+            hasTouch: width === 390,
+            isMobile: width === 390,
+          });
+          page.setDefaultTimeout(7500);
+          try {
+            await verifyBadgeAfterBack(page, db, origin, width);
           } finally {
             await page.close();
           }
