@@ -92,6 +92,10 @@ class MessageResilience(unittest.TestCase):
             elif mode == "401":
                 self.expired = True
                 route.fulfill(status=401, json={})
+            elif mode == "truncated":
+                route.fulfill(content_type="application/json", body='{"messages":[')
+            elif mode == "wrong-id":
+                route.fulfill(json={**self.history(chat_id), "activeConversationId": 99})
             elif mode == "invalid":
                 route.fulfill(json={"messages": ["broken"]})
             elif mode == "hold":
@@ -134,6 +138,102 @@ class MessageResilience(unittest.TestCase):
 
     def select_chat(self, chat_id):
         self.page.locator(f'[data-conversation-id="{chat_id}"]').click()
+
+    def test_admin_initial_read_failure_matrix(self):
+        for mode in ("403", "500", "offline", "truncated", "wrong-id", "hold"):
+            for width in (390, 1440):
+                with self.subTest(failure=mode, width=width):
+                    self.open_messages("Admin", width, initial_failure=mode)
+                    expect(self.retry).to_be_visible(timeout=19000 if mode == "hold" else 4500)
+                    expect(self.thread).not_to_contain_text("История 1")
+                    expect(self.input).to_be_disabled()
+                    if mode == "hold":
+                        self.assertEqual(len(self.pending_reads), 1)
+                        self.pending_reads.pop().fulfill(json=self.history(1, "Просроченный ответ"))
+                    self.retry.click()
+                    expect(self.thread).to_contain_text("История 1")
+                    expect(self.thread).not_to_contain_text("Просроченный ответ")
+                    expect(self.retry).to_be_hidden()
+                    expect(self.input).to_be_enabled()
+                    self.assertEqual(self.post_count, 0)
+                    self.doCleanups()
+
+    def test_expired_session_on_chat_refresh(self):
+        for role in ("Student", "Teacher", "Curator", "Admin"):
+            for width in (390, 1440):
+                with self.subTest(role=role, width=width):
+                    self.open_messages(role, width)
+                    expect(self.thread).to_contain_text("История 1")
+                    self.next_read = "401"
+                    self.refresh.click()
+                    form = self.page.locator("#login-form" if self.student else "#staff-login-form")
+                    if not self.student:
+                        expect(form.locator("[name=role]")).to_be_focused()
+                        expect(form.locator("[name=role]")).to_have_value(role)
+                        self.page.keyboard.press("Tab")
+                    expect(form.locator("[name=login]")).to_be_focused()
+                    expect(self.thread).not_to_contain_text("История 1")
+                    expect(self.input).to_be_disabled()
+                    self.page.keyboard.type("fixture")
+                    self.page.keyboard.press("Tab")
+                    self.page.keyboard.type("fixture-password")
+                    self.page.keyboard.press("Enter")
+                    if self.student:
+                        expect(form).to_be_hidden()
+                        self.page.evaluate("openMessages()")
+                    expect(self.thread).to_contain_text("История 1")
+                    self.assertEqual(self.post_count, 0)
+                    self.doCleanups()
+
+    def test_late_admin_history(self):
+        # Hold a real Response at the fetch boundary. An aborted network route alone
+        # would not exercise the guard after await in loadMessages().
+        cases = (("draft", 200), ("switch", 200), ("return", 200),
+                 ("switch", 503), ("return", 503), ("renew", 401),
+                 ("replace", 401), ("replace", 200))
+        for action, status in cases:
+            for width in (390, 1440):
+                with self.subTest(action=action, status=status, width=width):
+                    self.open_messages("Admin", width)
+                    expect(self.thread).to_contain_text("История 1")
+                    self.page.evaluate("""([payload, status]) => {
+                        const original = window.fetch;
+                        window.fetch = (url, opts) => {
+                            window.fetch = original;
+                            if (new URL(url, location.href).pathname !== '/api/messages')
+                                throw new Error('Expected message history');
+                            return new Promise(resolve => {
+                                window.releaseHistory = () => resolve(Response.json(payload, {status}));
+                            });
+                        };
+                        window.heldRead = loadMessages(1);
+                        if (!window.releaseHistory) throw new Error('No history request');
+                    }""", [self.history(1, "Архив прежнего сеанса"), status])
+                    if action in ("replace", "renew"):
+                        self.profile["staff"].update(staffId=2 if action == "replace" else 1,
+                                                     authToken="fixture-new-session")
+                        self.page.evaluate("profile => { saveStoredStaff(profile); return loadMessages(); }",
+                                           self.profile)
+                    elif action in ("switch", "return"):
+                        self.select_chat(2)
+                        expect(self.thread).to_contain_text("История 2")
+                        if action == "return":
+                            self.select_chat(1)
+                    current = "История 2" if action == "switch" else "История 1"
+                    expect(self.thread).to_contain_text(current)
+                    self.input.fill("Свежий черновик")
+                    self.page.evaluate("() => { releaseHistory(); return window.heldRead; }")
+                    if action == "draft":
+                        # This read is still current, so the refreshed history is valid.
+                        expect(self.thread).to_contain_text("Архив прежнего сеанса")
+                    else:
+                        expect(self.thread).to_contain_text(current)
+                        expect(self.thread).not_to_contain_text("Архив прежнего сеанса")
+                    expect(self.retry).to_be_hidden()
+                    expect(self.input).to_be_enabled()
+                    expect(self.input).to_have_value("Свежий черновик")
+                    self.assertEqual(self.post_count, 0)
+                    self.doCleanups()
 
     def test_initial_failure_and_retry(self):
         self.open_messages("Student", 390, initial_failure="offline")
