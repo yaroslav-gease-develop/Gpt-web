@@ -3507,6 +3507,9 @@ function openStaffPage(pageName = "messages", options) {
     pageName = "messages";
   }
 
+  const focusInitialRoster = !activeRoute && restoringRoute &&
+    location.hash === "#staff-students" && pageName === "students" &&
+    getStaffProfile().role === "Teacher";
   ensureStaffShell();
   const stayingOnPage = activeRoute?.hash === `#staff-${pageName}`;
   if (!stayingOnPage && activeRoute?.hash === `#staff-${currentStaffPage}`) {
@@ -3524,6 +3527,12 @@ function openStaffPage(pageName = "messages", options) {
   } else {
     renderStaffPage(pageName, { keepCurrentDirectoryScroll: stayingOnPage });
     cleanupStaffWorkspaceHeader();
+    if (focusInitialRoster && document.activeElement === document.body) {
+      // The title persists while the asynchronous workspace response replaces the list.
+      const title = document.querySelector("#staff-workspace-title");
+      title.tabIndex = -1;
+      title.focus();
+    }
   }
   if (!isAllowedPage) {
     showRouteNotice("Этот раздел недоступен для вашей роли.");
