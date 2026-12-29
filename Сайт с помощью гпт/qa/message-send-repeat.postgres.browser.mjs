@@ -6,7 +6,7 @@ import { chromium } from "playwright-core";
 
 import { withApp, withTemporaryDatabase } from "./local-postgres.mjs";
 
-async function seedConversations(db) {
+async function seedConversations(db, role) {
   const { rows: [{ id: studentId }] } = await db.query(
     "INSERT INTO students (first_name, last_name) VALUES ('Тестовый', 'Ученик') RETURNING id",
   );
@@ -19,12 +19,29 @@ async function seedConversations(db) {
     [studentId, passwordHash]);
   await db.query("INSERT INTO staff_accounts (role, teacher_id, login, password_hash) VALUES ('Teacher', $1, 'fixture-teacher', $2)",
     [teacherId, passwordHash]);
+  let curatorId = null;
+  let adminId = null;
+  if (role === "Curator") {
+    const { rows: [curator] } = await db.query(
+      "INSERT INTO curators (first_name, last_name) VALUES ('Тестовый', 'Куратор') RETURNING id",
+    );
+    curatorId = curator.id;
+    await db.query("INSERT INTO staff_accounts (role, curator_id, login, password_hash) VALUES ('Curator', $1, 'fixture-curator', $2)",
+      [curatorId, passwordHash]);
+  } else if (role === "Admin") {
+    const { rows: [admin] } = await db.query(
+      "INSERT INTO admin_accounts (first_name, last_name, login, password_hash) VALUES ('Тестовый', 'Администратор', 'fixture-admin', $1) RETURNING id",
+      [passwordHash],
+    );
+    adminId = admin.id;
+  }
+  const peer = role === "Student" ? "Teacher" : role;
   const { rows } = await db.query(
-    `INSERT INTO chats (student_id, teacher_id, chat_type, target_role, title)
-     VALUES ($1, $2, 'StudentTeacher', 'Teacher', 'Исходный чат'),
-            ($1, $2, 'StudentTeacher', 'Teacher', 'Соседний чат')
+    `INSERT INTO chats (student_id, teacher_id, curator_id, admin_id, chat_type, target_role, title)
+     VALUES ($1, $2, $3, $4, $5, $6, 'Исходный чат'),
+            ($1, $2, $3, $4, $5, $6, 'Соседний чат')
      RETURNING id`,
-    [studentId, teacherId],
+    [studentId, peer === "Teacher" ? teacherId : null, curatorId, adminId, "Student" + peer, peer],
   );
   return { password, chatId: rows[0].id, otherId: rows[1].id };
 }
@@ -35,7 +52,7 @@ async function signIn(page, origin, role, password) {
   await page.getByRole("tab", { name: student ? "Ученик" : "Команда", exact: true }).click();
   const form = page.locator(student ? "#login-form" : "#staff-login-form");
   if (!student) await form.getByRole("combobox", { name: /^Роль/ }).selectOption(role);
-  await form.getByLabel("Логин").fill(student ? "fixture-student" : "fixture-teacher");
+  await form.getByLabel("Логин").fill("fixture-" + role.toLowerCase());
   await form.getByLabel("Пароль").fill(password);
   const endpoint = student ? "/api/auth/login" : "/api/staff/login";
   const [response] = await Promise.all([
@@ -47,7 +64,7 @@ async function signIn(page, origin, role, password) {
 }
 
 async function verifyRepeat(page, db, origin, role) {
-  const { password, chatId, otherId } = await seedConversations(db);
+  const { password, chatId, otherId } = await seedConversations(db, role);
   await signIn(page, origin, role, password);
 
   const endpoint = origin + "/api/messages";
@@ -79,9 +96,11 @@ async function verifyRepeat(page, db, origin, role) {
     const mode = failure;
     failure = null;
     if (mode === "before-write") return route.abort("connectionreset");
-    if (mode === "after-write") {
+    if (mode === "forbidden") return route.fulfill({ status: 403, json: {} });
+    if (mode === "after-write" || mode === "503-after-write") {
       const result = await route.fetch();
       if (result.status() !== 201) return route.fulfill({ response: result });
+      if (mode === "503-after-write") return route.fulfill({ status: 503, json: {} });
       return route.abort("connectionreset");
     }
     return route.continue();
@@ -138,6 +157,32 @@ async function verifyRepeat(page, db, origin, role) {
   assert.equal(await messageCount(chatId, offlineText), 1);
   assert.equal(await bubble(offlineText).count(), 1);
   assert.equal(await messageCount(otherId, offlineText), 0);
+
+  // A rejected write and a lost acknowledgement need different database assertions.
+  for (const [mode, expectedRows, notice] of [
+    ["forbidden", 0, "Сообщение отклонено. Черновик сохранён."],
+    ["503-after-write", 1, "Доставка не подтверждена"],
+  ]) {
+    const text = "Проверка " + mode;
+    const before = posts.length;
+    failure = mode;
+    await input.fill(text);
+    await submit.click();
+    await waitForStatus(notice);
+    assert.equal(await messageCount(chatId, text), expectedRows);
+    assert.equal(await input.inputValue(), text);
+    assert.equal(posts.length, before + 1);
+    await submit.click();
+    await waitForStatus("Сообщение отправлено");
+    await refresh(chatId);
+    assert.equal(posts.length, before + 2);
+    assert.ok(posts[before].attemptId);
+    assert.equal(posts[before + 1].attemptId, posts[before].attemptId);
+    assert.equal(await messageCount(chatId, text), 1);
+    assert.equal(await messageCount(otherId, text), 0);
+    assert.equal(await bubble(text).count(), 1);
+    assert.equal(await input.inputValue(), "");
+  }
 }
 
 test("retry saves one message per explicit attempt", { timeout: 180_000 }, async (t) => {
@@ -147,7 +192,7 @@ test("retry saves one message per explicit attempt", { timeout: 180_000 }, async
   });
   try {
     t.diagnostic(`Node ${process.version}, Chromium ${browser.version()}`);
-    for (const role of ["Student", "Teacher"]) {
+    for (const role of ["Student", "Teacher", "Curator", "Admin"]) {
       for (const width of [390, 1440]) {
         await t.test(`${role} · ${width} CSS px`, async () => {
           await withTemporaryDatabase("message_send_repeat", (db, url) => withApp(url, async (origin) => {

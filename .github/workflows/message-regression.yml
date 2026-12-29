@@ -1,0 +1,64 @@
+name: Message regression
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/message-regression.yml"
+      - "Сайт с помощью гпт/qa/*message*"
+      - "Сайт с помощью гпт/qa/local-postgres.mjs"
+      - "Сайт с помощью гпт/database/**"
+      - "Сайт с помощью гпт/*.mjs"
+      - "Сайт с помощью гпт/script.js"
+      - "Сайт с помощью гпт/index.html"
+      - "Сайт с помощью гпт/styles.css"
+      - "Сайт с помощью гпт/package*.json"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: message-regression-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  messages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: qa
+          POSTGRES_PASSWORD: local-only
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U qa -d postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    defaults:
+      run:
+        working-directory: "Сайт с помощью гпт"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install local test dependencies
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps chromium
+      - name: Run message scenarios once
+        env:
+          STARTUP_TEST_DATABASE_URL: postgresql://qa:local-only@127.0.0.1:5432/postgres
+        run: |
+          export CHROMIUM_PATH="$(python -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          test -x "$CHROMIUM_PATH"
+          python qa/messages.py all
