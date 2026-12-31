@@ -5336,8 +5336,20 @@ button:disabled {
   resize: vertical;
 }
 
-.message-form .message-study-course select,
-.message-form .message-study-course:not(.is-hidden) ~ label textarea {
+.message-form:has(> .message-study-course:not(.is-hidden)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.message-form:has(> .message-study-course:not(.is-hidden)) > label {
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.message-form .message-study-course select {
+  width: min(420px, 100%);
+  min-height: 44px;
+  padding-left: 12px;
+  font: inherit;
   border-color: #687a81;
 }
 
@@ -5345,7 +5357,19 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-self: start;
-  min-height: 36px;
+  min-height: 44px;
+}
+
+.message-study-question input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--blue);
+}
+
+@media (min-width: 621px) {
+  .message-form:has(> .message-study-course:not(.is-hidden)) > .message-form__actions {
+    justify-self: end;
+  }
 }
 
 .message-study-status {

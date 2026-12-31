@@ -131,6 +131,14 @@ async function verifyComposer(browser, origin, fixture, width) {
     const question = composer.getByLabel("Вопрос преподавателю");
     const input = composer.getByRole("textbox", { name: "Сообщение" });
     await course.waitFor();
+    assert.ok(await course.evaluate((element) => {
+      const { width, height } = element.getBoundingClientRect();
+      return Number.parseFloat(getComputedStyle(element).fontSize) >= 14 && width >= 200 && height >= 44;
+    }), "The course selector is readable and large enough to use");
+    const questionLabel = composer.locator("#message-study-question-label");
+    assert.ok(await questionLabel.evaluate((element) =>
+      Number.parseFloat(getComputedStyle(element).fontSize) >= 14 &&
+      element.getBoundingClientRect().height >= 44));
     await question.check();
     await input.fill("Черновик без курса");
     await composer.getByRole("button", { name: "Отправить вопрос" }).click();
