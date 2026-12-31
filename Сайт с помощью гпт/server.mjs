@@ -7,6 +7,7 @@ import dotenv from "dotenv";
 import express from "express";
 import pg from "pg";
 import { getHomeworkReviewMetrics, parseReviewMetricsFilters } from "./homework-review-metrics.mjs";
+import { listStudyQuestionCourses, recordStudyQuestion } from "./study-questions.mjs";
 
 const { Pool } = pg;
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
@@ -377,6 +378,7 @@ async function runSchemaMigrations(client) {
   await client.query("SELECT pg_advisory_xact_lock(50729, 1)");
   await client.query(schema);
   await runRuntimeMigrations(client);
+  await client.query(await fs.readFile(path.join(rootDir, "database", "study-questions.sql"), "utf8"));
 }
 
 async function runRuntimeMigrations(client) {
@@ -7415,6 +7417,8 @@ app.post(
     const conversationId = toInt(request.body.conversationId, 0);
     const messageText = cleanText(request.body.messageText, 2000);
     const attemptId = request.body.attemptId ?? null;
+    const isQuestion = request.body.studyQuestion ?? false;
+    const courseId = request.body.studyCourseId ?? null;
 
     if (!conversationId || !messageText) {
       throw createHttpError(400, "Выберите чат и введите сообщение.");
@@ -7423,41 +7427,88 @@ app.post(
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(attemptId))) {
       throw createHttpError(400, "Некорректный идентификатор попытки отправки.");
     }
-
-    await assertConversationAllowed(actor, conversationId);
-    const inserted = await dbOne(
-      `
-        INSERT INTO chat_messages (
-          chat_id, sender_role, sender_name, message_text, sender_student_id, sender_staff_role, sender_staff_id, send_attempt_id
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        ON CONFLICT (chat_id, sender_role, COALESCE(sender_student_id, sender_staff_id), send_attempt_id)
-          WHERE send_attempt_id IS NOT NULL DO NOTHING
-        RETURNING id
-      `,
-      [conversationId, actor.role, actor.name, messageText, actor.senderStudentId, actor.senderStaffRole, actor.senderStaffId, attemptId],
-    );
-    let messageId = inserted?.id;
-    if (!inserted) {
-      // A separate statement can see the row committed by a concurrent insert.
-      const saved = await dbOne(
-        `
-          SELECT id, message_text FROM chat_messages
-          WHERE chat_id = $1 AND sender_role = $2
-            AND COALESCE(sender_student_id, sender_staff_id) = $3 AND send_attempt_id = $4
-        `,
-        [conversationId, actor.role, actor.id, attemptId],
-      );
-      if (saved?.message_text !== messageText) {
-        throw createHttpError(409, "Попытка отправки уже относится к другому сообщению.");
-      }
-      messageId = saved.id;
+    if (typeof isQuestion !== "boolean" ||
+        (courseId !== null && (!Number.isInteger(courseId) || courseId < 1 || courseId > 2147483647))) {
+      throw createHttpError(400, "Некорректный учебный контекст.");
     }
+    if ((isQuestion || courseId !== null) && !attemptId) {
+      throw createHttpError(400, "Для сообщения по курсу нужен идентификатор отправки.");
+    }
+
+    const { messageId, inserted } = await saveChatMessage(actor, {
+      conversationId, messageText, attemptId, isQuestion, courseId,
+    });
     await markConversationRead(actor, conversationId);
 
     response.status(inserted ? 201 : 200).json({ ok: true, source: "database", activeConversationId: conversationId, messageId });
   }),
 );
+
+async function saveChatMessage(actor, { conversationId, messageText, attemptId, isQuestion, courseId }) {
+  const client = await requireDatabase().connect();
+  try {
+    await client.query("BEGIN");
+    const chat = await assertConversationAllowed(actor, conversationId, client);
+    if (attemptId) {
+      const { rows: [saved] } = await client.query(
+        `SELECT id, message_text, study_question_requested, study_question_course_id
+         FROM chat_messages WHERE chat_id = $1 AND sender_role = $2
+           AND COALESCE(sender_student_id, sender_staff_id) = $3 AND send_attempt_id = $4`,
+        [conversationId, actor.role, actor.id, attemptId],
+      );
+      if (saved) {
+        if (saved.message_text !== messageText || saved.study_question_requested !== isQuestion ||
+            saved.study_question_course_id !== courseId) {
+          throw createHttpError(409, "Попытка отправки уже относится к другому сообщению.");
+        }
+        await client.query("COMMIT");
+        return { messageId: saved.id, inserted: false };
+      }
+    }
+
+    const course = await resolveStudyQuestionCourse(client, chat, actor, courseId, isQuestion);
+    const { rows: [inserted] } = await client.query(
+      `INSERT INTO chat_messages (
+           chat_id, sender_role, sender_name, message_text, sender_student_id, sender_staff_role,
+           sender_staff_id, send_attempt_id, study_question_requested, study_question_course_id, sent_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, clock_timestamp())
+         RETURNING id, sent_at`,
+      [conversationId, actor.role, actor.name, messageText, actor.senderStudentId, actor.senderStaffRole,
+        actor.senderStaffId, attemptId, isQuestion, courseId],
+    );
+    await recordStudyQuestion(client, chat, actor.role, course, isQuestion, inserted);
+    await client.query("COMMIT");
+    return { messageId: inserted.id, inserted: true };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function resolveStudyQuestionCourse(client, chat, actor, courseId, isQuestion) {
+  if ((isQuestion && actor.role !== "Student") ||
+      ((isQuestion || courseId !== null) && chat.chatType !== "StudentTeacher")) {
+    throw createHttpError(403, "В этом чате нельзя отправить учебный вопрос или ответ по курсу.");
+  }
+  const courses = await listStudyQuestionCourses(client, chat, { lock: true });
+  if (courseId !== null) {
+    const course = courses.find((entry) => entry.courseId === courseId);
+    if (!course) throw createHttpError(403, "Курс или преподаватель больше не доступны.");
+    return course;
+  }
+  if (isQuestion) {
+    if (courses.length === 0) throw createHttpError(403, "Нет активного курса с этим преподавателем.");
+    if (courses.length > 1) throw createHttpError(400, "Выберите курс для учебного вопроса.");
+    return courses[0];
+  }
+  const waiting = courses.filter((course) => course.episodeId);
+  if (actor.role === "Teacher" && waiting.length && courses.length > 1) {
+    throw createHttpError(400, "Выберите курс, на вопрос по которому вы отвечаете.");
+  }
+  return waiting.length === 1 && (actor.role === "Teacher" || courses.length === 1) ? waiting[0] : null;
+}
 
 async function getMessageActorFromRequest(request) {
   const staff = await getStaffByToken(request, { required: false });
@@ -7821,7 +7872,7 @@ async function findOrCreateConversation(actor, targetRole, targetId) {
   return created;
 }
 
-async function assertConversationAllowed(actor, conversationId) {
+async function assertConversationAllowed(actor, conversationId, client) {
   const where =
     actor.role === "Student"
       ? "((student_id = $2 AND chat_type IN ('StudentTeacher', 'StudentCurator', 'StudentAdmin')) OR (chat_type = 'StudentFriend' AND (student_id = $2 OR friend_student_id = $2)))"
@@ -7830,11 +7881,17 @@ async function assertConversationAllowed(actor, conversationId) {
         : actor.role === "Curator"
           ? "curator_id = $2 AND chat_type IN ('StudentCurator', 'CuratorAdmin')"
           : "admin_id = $2 AND chat_type IN ('TeacherAdmin', 'CuratorAdmin', 'StudentAdmin')";
-  const row = await dbOne(`SELECT 1 FROM chats WHERE id = $1 AND ${where}`, [conversationId, actor.id]);
+  // Serialize sends in this conversation, including retries and the first teacher reply.
+  const { rows: [row] } = await client.query(
+    `SELECT id AS "conversationId", chat_type AS "chatType", student_id AS "studentId", teacher_id AS "teacherId"
+     FROM chats WHERE id = $1 AND ${where} FOR NO KEY UPDATE`,
+    [conversationId, actor.id],
+  );
 
   if (!row) {
     throw createHttpError(403, "Чат недоступен.");
   }
+  return row;
 }
 
 async function markConversationRead(actor, conversationId) {
@@ -8077,6 +8134,10 @@ async function getMessagesPayload(actor, requestedConversationId = 0, { markRead
   return {
     source: "database",
     activeConversationId,
+    studyQuestionCourses: (await listStudyQuestionCourses(requireDatabase(), activeConversation))
+      .map(({ courseId, title, waitingSince, lastAnsweredAt }) => ({
+        courseId, title, waitingSince: toDateText(waitingSince), lastAnsweredAt: toDateText(lastAnsweredAt),
+      })),
     recipients: await getMessageRecipients(actor),
     friends: friendState,
     conversations: conversations.rows.map((row) => ({

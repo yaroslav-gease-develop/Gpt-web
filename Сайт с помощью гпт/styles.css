@@ -5336,6 +5336,24 @@ button:disabled {
   resize: vertical;
 }
 
+.message-form .message-study-course select,
+.message-form .message-study-course:not(.is-hidden) ~ label textarea {
+  border-color: #687a81;
+}
+
+.message-form .message-study-question {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  min-height: 36px;
+}
+
+.message-study-status {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+}
+
 .staff-side-nav {
   display: none;
   align-content: start;

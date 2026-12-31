@@ -57,7 +57,9 @@ async function checkContent(response, value, type) {
 test("public JS and CSS revalidate across repeats, deployments and rollbacks", { timeout: 30000 }, async (t) => {
   const directory = await mkdtemp(path.join(appDir, ".static-cache-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  await copyFile(path.join(appDir, "server.mjs"), path.join(directory, "server.mjs"));
+  for (const file of ["server.mjs", "homework-review-metrics.mjs", "study-questions.mjs"]) {
+    await copyFile(path.join(appDir, file), path.join(directory, file));
+  }
   await writeFile(path.join(directory, "index.html"), "<!doctype html><title>Fixture</title>");
   const firstEtags = [];
   const deployedEtags = [];

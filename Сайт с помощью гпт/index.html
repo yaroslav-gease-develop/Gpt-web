@@ -735,9 +735,21 @@
                     <div class="resource-empty">Войдите в аккаунт ученика или сотрудника, чтобы открыть сообщения.</div>
                   </div>
                   <form class="message-form" id="message-form">
+                    <label class="message-study-course is-hidden" id="message-study-course-label">
+                      <span>Курс для учебного вопроса</span>
+                      <select id="message-study-course" aria-describedby="message-study-help message-study-status">
+                        <option value="">Выберите курс</option>
+                      </select>
+                    </label>
+                    <p class="message-study-status is-hidden" id="message-study-help"></p>
+                    <p class="message-study-status is-hidden" id="message-study-status" aria-live="polite"></p>
                     <label>
                       Сообщение
                       <textarea name="messageText" rows="3" placeholder="Напишите вопрос или ответ" required></textarea>
+                    </label>
+                    <label class="message-study-question is-hidden" id="message-study-question-label">
+                      <input type="checkbox" id="message-study-question">
+                      Вопрос преподавателю
                     </label>
                     <div class="message-form__actions">
                       <div class="message-emoji-picker" data-message-emoji-picker>
@@ -765,7 +777,7 @@
                       </div>
                       <button class="submit-button" type="submit">
                         <svg><use href="#icon-message" /></svg>
-                        Отправить
+                        <span id="message-submit-label">Отправить</span>
                       </button>
                     </div>
                     <p class="application-status" id="message-send-status" aria-live="polite"></p>
