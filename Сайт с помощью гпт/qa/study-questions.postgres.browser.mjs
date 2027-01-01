@@ -185,61 +185,107 @@ test("learner composer preserves independent course drafts", { timeout: 75000 },
   }
 });
 
-test("teacher reply remains in the composer after a required course selection", { timeout: 45000 }, async () => {
+async function verifyTeacherReply(browser, db, origin, width) {
+  const { studentId, chatId, password, first, second } = await seed(db);
+  const json = { "Content-Type": "application/json" };
+  const studentLogin = await fetch(origin + "/api/auth/login", {
+    method: "POST", headers: json, body: JSON.stringify({ login: "fixture-student", password }),
+  });
+  assert.equal(studentLogin.status, 200);
+  const { account } = await studentLogin.json();
+  for (const courseId of [first, second]) {
+    const question = await fetch(origin + "/api/messages", {
+      method: "POST",
+      headers: { ...json, "X-Student-Id": studentId, "X-Auth-Token": account.authToken },
+      body: JSON.stringify({ conversationId: chatId, messageText: "Тестовый вопрос",
+        studyQuestion: true, studyCourseId: courseId, attemptId: randomUUID() }),
+    });
+    assert.equal(question.status, 201);
+  }
+
+  const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+  try {
+    await page.route("**/*", (route) =>
+      new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    await page.goto(origin + "/#account");
+    await page.getByRole("tab", { name: "Команда", exact: true }).click();
+    const login = page.locator("#staff-login-form");
+    await login.locator('[name="role"]').selectOption("Teacher");
+    await login.getByLabel("Логин").fill("fixture-teacher");
+    await login.getByLabel("Пароль").fill(password);
+    const [response] = await Promise.all([
+      page.waitForResponse((response) =>
+        response.url() === origin + "/api/staff/login" && response.request().method() === "POST"),
+      login.getByRole("button", { name: "Войти", exact: true }).press("Enter"),
+    ]);
+    assert.equal(response.status(), 200);
+    await page.goto(origin + "/#staff-messages");
+    await page.locator(`[data-conversation-id="${chatId}"]`).press("Enter");
+
+    const composer = page.locator("#message-form");
+    const course = composer.getByLabel("Курс для ответа");
+    const input = composer.getByRole("textbox", { name: "Сообщение" });
+    const send = composer.getByRole("button", { name: "Отправить", exact: true });
+    await course.waitFor();
+
+    const lessonDraft = "Черновик по геометрии";
+    await course.selectOption(String(second));
+    await input.fill(lessonDraft);
+    await course.selectOption("");
+
+    const reply = "Черновик ответа до выбора курса";
+    await input.fill(reply);
+    await send.press("Enter");
+    await composer.getByText("Выберите курс.", { exact: true }).waitFor();
+    assert.equal(await course.evaluate((element) => document.activeElement === element), true);
+    if (process.env.YAR834_EVIDENCE) {
+      await composer.screenshot({ path: join(process.env.YAR834_EVIDENCE, `teacher-reply-before-choice-${width}.png`) });
+    }
+
+    await course.press("End");
+    assert.equal(await course.inputValue(), String(second));
+    assert.equal(await input.inputValue(), lessonDraft);
+    await course.press("Home");
+    assert.equal(await input.inputValue(), reply);
+    await course.press("ArrowDown");
+    assert.equal(await course.inputValue(), String(first));
+    assert.equal(await input.inputValue(), reply, "Choosing the course must retain the typed reply");
+    if (process.env.YAR834_EVIDENCE) {
+      await composer.screenshot({ path: join(process.env.YAR834_EVIDENCE, `teacher-reply-after-choice-${width}.png`) });
+    }
+
+    const [sent] = await Promise.all([
+      page.waitForResponse((response) =>
+        response.url() === origin + "/api/messages" && response.request().method() === "POST"),
+      send.press("Enter"),
+    ]);
+    assert.equal(sent.status(), 201);
+    const { messageId } = await sent.json();
+    const { rows } = await db.query(
+      "SELECT course_id, reply_message_id FROM study_question_episodes WHERE chat_id = $1 ORDER BY course_id",
+      [chatId],
+    );
+    assert.deepEqual(rows, [{ course_id: first, reply_message_id: messageId }, { course_id: second, reply_message_id: null }]);
+    const { rows: [{ count }] } = await db.query(
+      "SELECT COUNT(*)::int AS count FROM chat_messages WHERE chat_id = $1 AND sender_role = 'Teacher' AND message_text = $2",
+      [chatId, reply],
+    );
+    assert.equal(count, 1);
+    await course.press("End");
+    assert.equal(await input.inputValue(), lessonDraft);
+  } finally {
+    await page.close();
+  }
+}
+
+test("teacher reply remains in the composer after a required course selection", { timeout: 75000 }, async (t) => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   try {
-    await withTemporaryDatabase("study_teacher_reply", (db, url) => withApp(url, async (origin) => {
-      const { studentId, chatId, password, first } = await seed(db);
-      const json = { "Content-Type": "application/json" };
-      const studentLogin = await fetch(origin + "/api/auth/login", {
-        method: "POST", headers: json, body: JSON.stringify({ login: "fixture-student", password }),
-      });
-      assert.equal(studentLogin.status, 200);
-      const { account } = await studentLogin.json();
-      const question = await fetch(origin + "/api/messages", {
-        method: "POST",
-        headers: { ...json, "X-Student-Id": studentId, "X-Auth-Token": account.authToken },
-        body: JSON.stringify({ conversationId: chatId, messageText: "Тестовый вопрос",
-          studyQuestion: true, studyCourseId: first, attemptId: randomUUID() }),
-      });
-      assert.equal(question.status, 201);
-
-      const page = await browser.newPage({ viewport: { width: 360, height: 900 }, reducedMotion: "reduce" });
-      try {
-        await page.route("**/*", (route) =>
-          new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-        await page.goto(origin + "/#account");
-        await page.getByRole("tab", { name: "Команда", exact: true }).click();
-        const login = page.locator("#staff-login-form");
-        await login.locator('[name="role"]').selectOption("Teacher");
-        await login.getByLabel("Логин").fill("fixture-teacher");
-        await login.getByLabel("Пароль").fill(password);
-        const [response] = await Promise.all([
-          page.waitForResponse((response) =>
-            response.url() === origin + "/api/staff/login" && response.request().method() === "POST"),
-          login.getByRole("button", { name: "Войти", exact: true }).press("Enter"),
-        ]);
-        assert.equal(response.status(), 200);
-        await page.goto(origin + "/#staff-messages");
-        await page.locator(`[data-conversation-id="${chatId}"]`).press("Enter");
-
-        const composer = page.locator("#message-form");
-        const course = composer.getByLabel("Курс для ответа");
-        const input = composer.getByRole("textbox", { name: "Сообщение" });
-        await course.waitFor();
-        assert.equal(await course.inputValue(), "");
-        const reply = "Черновик ответа до выбора курса";
-        await input.fill(reply);
-        await composer.getByRole("button", { name: "Отправить", exact: true }).press("Enter");
-        await composer.getByText("Выберите курс.", { exact: true }).waitFor();
-        assert.equal(await course.evaluate((element) => document.activeElement === element), true);
-        await course.press("ArrowDown");
-        assert.equal(await course.inputValue(), String(first));
-        assert.equal(await input.inputValue(), reply, "Choosing the course must retain the typed reply");
-      } finally {
-        await page.close();
-      }
-    }));
+    for (const width of [360, 1440]) {
+      await t.test(`${width} CSS px`, () =>
+        withTemporaryDatabase("study_teacher_reply", (db, url) => withApp(url, (origin) =>
+          verifyTeacherReply(browser, db, origin, width))));
+    }
   } finally {
     await browser.close();
   }

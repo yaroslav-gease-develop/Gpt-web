@@ -13375,9 +13375,13 @@ if (messageForm) {
     const conversation = String(currentConversationId);
     const selected = messageStudyCourse.value;
     const destination = selected ? `${conversation}:${selected}` : conversation;
-    if (selected && messageDraftKey === conversation && messageDrafts.get(conversation)?.isQuestion &&
-        !messageDrafts.has(destination)) {
-      messageDrafts.set(destination, messageDrafts.get(conversation));
+    const draft = messageDrafts.get(conversation);
+    const courseDraft = messageDrafts.get(destination);
+    const canMoveQuestion = draft?.isQuestion && !courseDraft;
+    const canMoveTeacherReply = getMessageActor()?.role === "Teacher" && draft?.text.trim() &&
+      !courseDraft?.text.trim() && !messageAttempts.has(conversation) && !messageAttempts.has(destination);
+    if (selected && messageDraftKey === conversation && (canMoveQuestion || canMoveTeacherReply)) {
+      messageDrafts.set(destination, draft);
       messageDrafts.delete(conversation);
     }
     messageCourseChoices.set(conversation, selected);
