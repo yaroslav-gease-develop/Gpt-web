@@ -142,6 +142,7 @@ async function verifyRepeat(page, db, origin, role) {
   assert.equal(posts.length, 3, "A second click started another request while the first was pending");
   assert.notEqual(posts[2].attemptId, posts[0].attemptId);
   assert.equal(await messageCount(chatId, duplicateText), 2);
+  await bubble(duplicateText).nth(1).waitFor();
   assert.equal(await bubble(duplicateText).count(), 2);
 
   failure = "before-write";
@@ -155,6 +156,7 @@ async function verifyRepeat(page, db, origin, role) {
   await refresh(chatId);
   assert.equal(posts[4].attemptId, posts[3].attemptId);
   assert.equal(await messageCount(chatId, offlineText), 1);
+  await bubble(offlineText).waitFor();
   assert.equal(await bubble(offlineText).count(), 1);
   assert.equal(await messageCount(otherId, offlineText), 0);
 
@@ -180,6 +182,7 @@ async function verifyRepeat(page, db, origin, role) {
     assert.equal(posts[before + 1].attemptId, posts[before].attemptId);
     assert.equal(await messageCount(chatId, text), 1);
     assert.equal(await messageCount(otherId, text), 0);
+    await bubble(text).waitFor();
     assert.equal(await bubble(text).count(), 1);
     assert.equal(await input.inputValue(), "");
   }

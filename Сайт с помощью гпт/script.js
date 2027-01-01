@@ -510,6 +510,13 @@ const messageSendStatus = document.querySelector("#message-send-status");
 const messageRetryButton = document.querySelector("#message-retry-button");
 const messageTextInput = messageForm?.querySelector("[name='messageText']");
 const messageSubmitButton = messageForm?.querySelector("button[type='submit']");
+const messageSubmitLabel = document.querySelector("#message-submit-label");
+const messageStudyCourse = document.querySelector("#message-study-course");
+const messageStudyCourseLabel = document.querySelector("#message-study-course-label");
+const messageStudyHelp = document.querySelector("#message-study-help");
+const messageStudyQuestion = document.querySelector("#message-study-question");
+const messageStudyQuestionLabel = document.querySelector("#message-study-question-label");
+const messageStudyStatus = document.querySelector("#message-study-status");
 const messagesRefreshButton = document.querySelector("#messages-refresh-button");
 const messageThreadTitle = document.querySelector("#message-thread-title");
 const messageThreadRole = document.querySelector("#message-thread-role");
@@ -551,6 +558,7 @@ let messageSelection = 0;
 const messageDrafts = new Map();
 const messageSends = new Map();
 const messageAttempts = new Map();
+const messageCourseChoices = new Map();
 const MESSAGE_TIMEOUT_MS = 15000;
 let latestStaffWorkspace = null;
 let currentConversationId = null;
@@ -7848,6 +7856,7 @@ function resetMessageView({ keepLoad = false } = {}) {
   messageDrafts.clear();
   messageSends.clear();
   messageAttempts.clear();
+  messageCourseChoices.clear();
   if (messageTextInput) {
     messageTextInput.value = "";
   }
@@ -7871,21 +7880,75 @@ function captureMessageSelection() {
   return () => getMessageSession() === session && messageSelection === selection;
 }
 
+function renderStudyQuestionControls(conversation) {
+  const role = getMessageActor()?.role;
+  const isStudent = role === "Student";
+  const isTeacher = role === "Teacher";
+  const isStudyChat = (isStudent || isTeacher) &&
+    String(latestMessages?.activeConversationId) === conversation &&
+    latestMessages?.conversations?.some((item) =>
+      String(item.conversationId) === conversation && item.chatType === "StudentTeacher");
+  const courses = isStudyChat ? latestMessages.studyQuestionCourses || [] : [];
+  const teacherHasWaiting = isTeacher && courses.some((course) => course.waitingSince);
+  const options = isStudent || teacherHasWaiting ? courses : [];
+  const fallback = options.length === 1 ? String(options[0].courseId) : "";
+  const savedChoice = messageCourseChoices.get(conversation);
+  const selected = savedChoice === undefined ||
+    (isTeacher && !options.some((course) => String(course.courseId) === savedChoice)) ? fallback : savedChoice;
+  const current = options.find((course) => String(course.courseId) === selected);
+  const blocked = isStudyChat && isStudent && Boolean(selected) && !current;
+  const showPicker = options.length > 0 || blocked;
+  if (messageStudyCourse && messageStudyCourseLabel && messageStudyStatus) {
+    messageStudyCourseLabel.classList.toggle("is-hidden", !showPicker);
+    const optionMarkup = '<option value="">Выберите курс</option>' +
+      options.map((course) => `<option value="${escapeHtml(course.courseId)}">${escapeHtml(course.title)}</option>`).join("") +
+      (blocked ? `<option value="${escapeHtml(selected)}">Доступ к курсу закрыт</option>` : "");
+    if (messageStudyCourse.dataset.options !== optionMarkup) {
+      messageStudyCourse.innerHTML = optionMarkup;
+      messageStudyCourse.dataset.options = optionMarkup;
+    }
+    messageStudyCourse.value = current || blocked ? selected : "";
+    messageStudyCourseLabel.querySelector("span").textContent = isTeacher ? "Курс для ответа" : "Курс для учебного вопроса";
+    messageStudyHelp.textContent = !showPicker || blocked ? "" : isTeacher ? "Выберите курс, к которому относится ответ." :
+      !current ? "Для учебного вопроса выберите курс. Обычное сообщение можно отправить без курса." :
+        current.waitingSince ? "Следующее сообщение по курсу дополнит вопрос и сохранит начало ожидания." :
+          "Отметьте вопрос, если ждёте ответа преподавателя.";
+    messageStudyHelp.classList.toggle("is-hidden", !messageStudyHelp.textContent);
+    messageStudyStatus.textContent = blocked ? "Доступ к курсу закрыт. Отправка недоступна." :
+      current?.waitingSince ? `Ждёт ответа · с ${formatStreamDate(current.waitingSince)}` :
+        current?.lastAnsweredAt ? `Преподаватель ответил · ${formatStreamDate(current.lastAnsweredAt)}` : "";
+    messageStudyStatus.classList.toggle("is-hidden", !messageStudyStatus.textContent);
+  }
+  messageStudyQuestionLabel?.classList.toggle("is-hidden", !isStudent || !showPicker);
+  return { courseId: current?.courseId ?? null, waiting: Boolean(current?.waitingSince), blocked,
+    draftCourse: current || blocked ? selected : "", teacherNeedsCourse: teacherHasWaiting && options.length > 1 };
+}
+
 function renderMessageComposer(active) {
-  const key = active ? String(currentConversationId) : "";
+  const conversation = active ? String(currentConversationId) : "";
+  const study = renderStudyQuestionControls(conversation);
+  const key = conversation && study.draftCourse ? `${conversation}:${study.draftCourse}` : conversation;
   if (messageTextInput) {
     if (messageDraftKey !== key) {
       messageTextInput.value = messageDrafts.get(key)?.text || "";
     }
-    messageTextInput.disabled = !active;
+    messageTextInput.disabled = !active || study.blocked;
+  }
+  if (messageStudyQuestion) {
+    messageStudyQuestion.checked = messageDrafts.get(key)?.isQuestion || false;
+    messageStudyQuestion.disabled = !active || study.blocked;
   }
   messageDraftKey = key;
   if (messageEmojiToggle) {
-    messageEmojiToggle.disabled = !active;
+    messageEmojiToggle.disabled = !active || study.blocked;
   }
   const send = messageSends.get(key);
   if (messageSubmitButton) {
-    messageSubmitButton.disabled = !active || send?.type === "pending";
+    messageSubmitButton.disabled = !active || study.blocked || send?.type === "pending";
+  }
+  if (messageSubmitLabel) {
+    messageSubmitLabel.textContent = send?.type === "error" && messageAttempts.has(key) ? "Повторить отправку" :
+      messageStudyQuestion?.checked ? (study.waiting ? "Дополнить вопрос" : "Отправить вопрос") : "Отправить";
   }
   if (messageSendStatus) {
     messageSendStatus.textContent = send?.text || "";
@@ -8705,7 +8768,7 @@ async function loadMessages(conversationId = currentConversationId, options = {}
     if (messageList) {
       messageList.innerHTML = renderLoadingCards("Загружаю переписку...", 2);
     }
-  } else if (messageDraftKey !== String(conversationId ?? "")) {
+  } else if (messageDraftKey.split(":")[0] !== String(conversationId ?? "")) {
     renderMessages(latestMessages);
   }
 
@@ -9098,6 +9161,18 @@ async function submitMessage(event) {
     return;
   }
 
+  const conversation = String(currentConversationId);
+  const study = renderStudyQuestionControls(conversation);
+  if (study.draftCourse && getMessageActor()?.role === "Student") {
+    messageCourseChoices.set(conversation, study.draftCourse);
+  }
+  const isQuestion = Boolean(messageStudyQuestion?.checked);
+  if (!study.courseId && (isQuestion || study.teacherNeedsCourse)) {
+    messageSends.set(key, { text: "Выберите курс.", type: "error" });
+    renderMessageComposer(true);
+    messageStudyCourse?.focus();
+    return;
+  }
   const text = messageTextInput.value;
   if (!text.trim()) {
     messageSends.set(key, { text: "Введите сообщение.", type: "error" });
@@ -9106,10 +9181,12 @@ async function submitMessage(event) {
     return;
   }
 
-  const draft = messageDrafts.get(key)?.text === text ? messageDrafts.get(key) : { text };
+  const oldDraft = messageDrafts.get(key);
+  const draft = oldDraft?.text === text && oldDraft.isQuestion === isQuestion ? oldDraft : { text, isQuestion };
   messageDrafts.set(key, draft);
   const previousAttempt = messageAttempts.get(key);
-  const attempt = previousAttempt?.text === text ? previousAttempt : { text, id: crypto.randomUUID() };
+  const attempt = previousAttempt?.text === text && previousAttempt.isQuestion === isQuestion ?
+    previousAttempt : { text, isQuestion, id: crypto.randomUUID() };
   messageAttempts.set(key, attempt);
   const pending = { text: "Отправляю сообщение...", type: "pending" };
   messageSends.set(key, pending);
@@ -9125,15 +9202,17 @@ async function submitMessage(event) {
     const response = await apiFetch("/api/messages", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ conversationId: key, messageText: text, attemptId: attempt.id }),
+      body: JSON.stringify({ conversationId: conversation, messageText: text, attemptId: attempt.id,
+        ...(study.courseId ? { studyCourseId: study.courseId } : {}), ...(isQuestion ? { studyQuestion: true } : {}) }),
       signal: AbortSignal.timeout(MESSAGE_TIMEOUT_MS),
     });
     responseStatus = response.status;
     if (response.status >= 400 && response.status < 500) {
-      status = { text: "Сообщение отклонено. Черновик сохранён.", type: "error" };
+      const error = await response.json().catch(() => ({}));
+      status = { text: `${error.message || "Сообщение отклонено."} Черновик сохранён.`, type: "error" };
     } else if (response.ok) {
       const result = await response.json();
-      sent = result?.ok === true && String(result.activeConversationId) === key;
+      sent = result?.ok === true && String(result.activeConversationId) === conversation;
     }
   } catch {
     // A failed connection or response cannot confirm whether the server saved the message.
@@ -9154,7 +9233,8 @@ async function submitMessage(event) {
 
   if (sent) {
     messageAttempts.delete(key);
-    status = { text: "Сообщение отправлено.", type: "success" };
+    status = { text: isQuestion ? (study.waiting ? "Дополнение отправлено." : "Вопрос отправлен. Ждёт ответа.") :
+      "Сообщение отправлено.", type: "success" };
     if (messageDrafts.get(key) === draft) {
       messageDrafts.delete(key);
       if (messageDraftKey === key) {
@@ -9167,7 +9247,7 @@ async function submitMessage(event) {
 
   if (messageDraftKey === key) {
     renderMessageComposer(true);
-    if (sent) {
+    if (sent || (responseStatus === 403 && study.courseId)) {
       await loadMessages(currentConversationId);
     }
   }
@@ -13276,10 +13356,36 @@ if (conversationList) {
 
 if (messageForm) {
   messageForm.addEventListener("submit", submitMessage);
-  messageTextInput?.addEventListener("input", () => {
-    if (messageDraftKey) {
-      messageDrafts.set(messageDraftKey, { text: messageTextInput.value });
+  const saveDraft = () => {
+    if (!messageDraftKey) return;
+    const conversation = String(currentConversationId);
+    if (!messageCourseChoices.has(conversation) && messageStudyCourse?.value && getMessageActor()?.role === "Student") {
+      messageCourseChoices.set(conversation, messageStudyCourse.value);
     }
+    messageDrafts.set(messageDraftKey, { text: messageTextInput.value, isQuestion: Boolean(messageStudyQuestion?.checked) });
+  };
+  messageTextInput?.addEventListener("input", () => {
+    saveDraft();
+  });
+  messageStudyQuestion?.addEventListener("change", () => {
+    saveDraft();
+    renderMessageComposer(true);
+  });
+  messageStudyCourse?.addEventListener("change", () => {
+    const conversation = String(currentConversationId);
+    const selected = messageStudyCourse.value;
+    const destination = selected ? `${conversation}:${selected}` : conversation;
+    const draft = messageDrafts.get(conversation);
+    const courseDraft = messageDrafts.get(destination);
+    const canMoveQuestion = draft?.isQuestion && !courseDraft;
+    const canMoveTeacherReply = getMessageActor()?.role === "Teacher" && draft?.text.trim() &&
+      !courseDraft?.text.trim() && !messageAttempts.has(conversation) && !messageAttempts.has(destination);
+    if (selected && messageDraftKey === conversation && (canMoveQuestion || canMoveTeacherReply)) {
+      messageDrafts.set(destination, draft);
+      messageDrafts.delete(conversation);
+    }
+    messageCourseChoices.set(conversation, selected);
+    renderMessageComposer(true);
   });
 }
 
