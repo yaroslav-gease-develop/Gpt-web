@@ -67,9 +67,14 @@ export async function withApp(databaseUrl, verify) {
       let output = "";
       app.stdout.on("data", (chunk) => {
         output = (output + chunk).slice(-4096);
-        const port = output.match(/running on port (\d+)/)?.[1];
-        if (port) {
+        const listener = output.match(/running on port (\d+) \(test listener ([^)]+)\)\r?\n/);
+        if (listener) {
           clearTimeout(timer);
+          const [, port, address] = listener;
+          if (address !== "127.0.0.1") {
+            reject(new Error("Local test app must listen on 127.0.0.1"));
+            return;
+          }
           resolve(`http://127.0.0.1:${port}`);
         }
       });

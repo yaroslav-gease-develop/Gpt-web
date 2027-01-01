@@ -244,7 +244,7 @@ HOMEWORK_METRICS_EXPLAIN=1 node --test test/homework-review-metrics.test.mjs
 
 ### Статус и служебная заметка в очереди обращений администратора (YAR-345)
 
-Используйте Chromium, `playwright-core` и отдельный локальный PostgreSQL с правом `CREATEDB`. Передайте строку подключения через `STARTUP_TEST_DATABASE_URL`, используя loopback без параметров, и путь к Chromium через `CHROMIUM_PATH`. Из каталога приложения выполните команду дважды.
+Используйте Chromium, `playwright-core` и отдельный локальный PostgreSQL с правом `CREATEDB`. Передайте строку подключения через `STARTUP_TEST_DATABASE_URL`, используя loopback без параметров, и путь к Chromium через `CHROMIUM_PATH`. Из каталога приложения выполните команду дважды. Она сама запускает приложение в режиме `test` на `127.0.0.1` со свободным портом. Перед открытием браузера помощник сверяет фактический адрес HTTP-сервера и останавливает прогон, если сервер слушает другой адрес.
 
 ```bash
 node --test qa/admin-support-transition.postgres.browser.mjs

@@ -8220,8 +8220,11 @@ async function startServer() {
     }
   }
 
-  const server = app.listen(port, "0.0.0.0", () => {
-    console.log(`Yaroslav Tutor Academy is running on port ${server.address().port}`);
+  const isTest = process.env.NODE_ENV === "test";
+  const server = app.listen(port, isTest ? "127.0.0.1" : "0.0.0.0", () => {
+    const { address, port: listeningPort } = server.address();
+    const testListener = isTest ? ` (test listener ${address})` : "";
+    console.log(`Yaroslav Tutor Academy is running on port ${listeningPort}${testListener}`);
   });
 }
 
